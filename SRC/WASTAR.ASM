@@ -5,49 +5,105 @@
 extrn Dos3Call:far
 extrn wasInput:byte
 extrn wasResult:word
+extrn wasErrorCode:word
+extrn wasLine:byte
+extrn wasLHS:byte
+extrn FsCanonical:near
+extrn FsDiskHandle:near
+extrn EqualStrings:near
 PUBLIC TarCreate,TarAdd,TarClose
 
 .data
 tarHandle   dw 0FFFFh
 tarReadH    dw 0FFFFh
 extrn tarSource:byte ; storage in final zero arena (WASUI.ASM)
-extrn tarPrefix:byte ; storage in final zero arena (WASUI.ASM)
+extrn tarPrefix:byte ; persistent canonical archive path (130 bytes)
 extrn tarName:byte ; storage in final zero arena (WASUI.ASM)
 extrn tarDTA:byte ; storage in final zero arena (WASUI.ASM)
 tarOldDTA   dw 0,0
 extrn tarHeader:byte ; storage in final zero arena (WASUI.ASM)
 extrn tarBuffer:byte ; 2x I/O throughput without large DGROUP cost
 tarWriteBytes dw 0
-tarBytes    dw 0
+tarStartLo  dw 0
+ tarStartHi  dw 0
+ tarPoison   dw 0
+ tarDirty    db 0
+ tarIsWild   db 0
 tarSizeLo   dw 0
 tarSizeHi   dw 0
 
 .code
+ ; Common filesystem status: AX=DOS error on failure, CF returned.
+TarError proc near
+ mov wasErrorCode,ax
+ mov wasResult,1
+ stc
+ ret
+TarError endp
+TarOK proc near
+ mov wasResult,0
+ mov wasErrorCode,0
+ clc
+ ret
+TarOK endp
+
 TarCreate proc near
  push ax
  push bx
  push cx
  push dx
+ push si
+ push di
+ push es
  cmp tarHandle,0FFFFh
  je tarOpen
- mov bx,tarHandle
- mov ah,3Eh
- call Dos3Call
- mov tarHandle,0FFFFh
-tarOpen:
+ ; Require explicit close before replacing an active archive.
+ mov ax,5
+ jmp tarCreateFail
+ tarOpen:
+ lea si,wasInput
+ lea di,wasLine
+ call FsCanonical
+ jc tarCreateFail
+ push ds
+ pop es
+ lea si,wasLine
+ lea di,tarPrefix
+ mov cx,130
+ tarArchiveName:
+ lodsb
+ stosb
+ or al,al
+ jz tarArchiveNamed
+ loop tarArchiveName
+ mov ax,87
+ jmp tarCreateFail
+ tarArchiveNamed:
  mov ah,3Ch
  xor cx,cx
  mov dx,offset wasInput
  call Dos3Call
  jc tarCreateFail
  mov tarHandle,ax
- mov wasResult,0
- clc
+ mov bx,ax
+ call FsDiskHandle
+ jnc tarCreated
+ push ax
+ mov ah,3Eh
+ call Dos3Call
+ mov tarHandle,0FFFFh
+ pop ax
+ jmp tarCreateFail
+ tarCreated:
+ mov tarPoison,0
+ call TarOK
  jmp tarCreateDone
-tarCreateFail:
- mov wasResult,ax
- stc
-tarCreateDone:
+ tarCreateFail:
+ call TarError
+ tarCreateDone:
+ pop es
+ pop di
+ pop si
  pop dx
  pop cx
  pop bx
@@ -63,8 +119,16 @@ TarAdd proc near
  push si
  push di
  push es
+ mov ax,6
  cmp tarHandle,0FFFFh
  je tarAddFail
+ mov ax,tarPoison
+ or ax,ax
+ jnz tarAddFail
+ push ds
+ pop es
+ cld
+ mov tarIsWild,0
  ; Copy source path, test for wildcard and extract parent directory.
  lea si,wasInput
  lea di,tarSource
@@ -82,6 +146,8 @@ TarAdd proc near
  cmp al,5Ch
  je tarSeparator
  cmp al,'/'
+ je tarSeparator
+ cmp al,':'
  je tarSeparator
  jmp tarPathStore
  tarWildcard:
@@ -141,11 +207,15 @@ TarAdd proc near
  tarFindSet:
  ; Build parent directory prefix for DOS findfirst results.
  lea si,tarSource
- lea di,tarPrefix
+ mov tarIsWild,1
+ lea di,wasLHS
  mov cx,bx
  jcxz tarPrefixDone
  cmp cx,129
- ja tarAddFail
+ jbe tarPrefixFits
+ mov ax,87
+ jmp tarAddFail
+ tarPrefixFits:
  rep movsb
  tarPrefixDone:
  mov byte ptr [di],0
@@ -164,7 +234,7 @@ TarAdd proc near
  call Dos3Call
  jc tarFindError
  tarFindLoop:
- lea si,tarPrefix
+ lea si,wasLHS
  lea di,tarSource
  mov cx,259
  tarPrefixCopy:
@@ -202,19 +272,17 @@ TarAdd proc near
  loop tarFindAppendLoop
  tarFindAppendDone:
  call TarAddOne
- jc tarFindError
+ jc tarFindRestore ; TarAddOne already saved the actual error
  mov ah,4Fh
  call Dos3Call
  jnc tarFindLoop
  ; No more matches is normal (DOS error 18).
  cmp ax,18
  jne tarFindError
- mov wasResult,0
- clc
+ call TarOK
  jmp tarFindRestore
  tarFindError:
- mov wasResult,ax
- stc
+ call TarError
  tarFindRestore:
  pushf
  mov dx,tarOldDTA
@@ -227,8 +295,7 @@ TarAdd proc near
  popf
  jmp tarAddDone
  tarAddFail:
- mov wasResult,1
- stc
+ call TarError
  tarAddDone:
  pop es
  pop di
@@ -248,13 +315,34 @@ TarAddOne proc near
  push si
  push di
  push es
+ mov tarDirty,0
+ lea si,tarSource
+ lea di,wasLine
+ call FsCanonical
+ jc tarAddOneFail
+ lea si,wasLine
+ lea di,tarPrefix
+ call EqualStrings
+ jnc tarNotSelf
+ cmp tarIsWild,0
+ je tarExplicitSelf
+ ; A wildcard may legitimately match the archive; skip it, never read it.
+ call TarOK
+ jmp tarAddOneDone
+ tarExplicitSelf:
+ mov ax,5
+ jmp tarAddOneFail
+ tarNotSelf:
  mov ax,3D00h
  mov dx,offset tarSource
  call Dos3Call
  jc tarAddOneFail
  mov tarReadH,ax
- ; Read size from DOS seek-end (DX:AX), then reset to beginning.
  mov bx,ax
+ call FsDiskHandle
+ jc tarAddOneCloseFail
+ ; Read size from DOS seek-end (DX:AX), then reset to beginning.
+ mov bx,tarReadH
  xor cx,cx
  xor dx,dx
  mov ax,4202h
@@ -267,6 +355,15 @@ TarAddOne proc near
  mov ax,4200h
  call Dos3Call
  jc tarAddOneCloseFail
+ ; Remember the archive boundary for rollback of incomplete entries.
+ mov bx,tarHandle
+ xor cx,cx
+ xor dx,dx
+ mov ax,4201h
+ call Dos3Call
+ jc tarAddOneCloseFail
+ mov tarStartLo,ax
+ mov tarStartHi,dx
  ; Clear header and prepare USTAR values.
  mov ax,ds
  mov es,ax
@@ -352,6 +449,7 @@ TarAddOne proc near
  loop tarChkDigits
  mov byte ptr tarHeader+154,0
  mov byte ptr tarHeader+155,' '
+ mov tarDirty,1
  mov bx,tarHandle
  mov ah,40h
  mov cx,512
@@ -359,36 +457,41 @@ TarAddOne proc near
  call Dos3Call
  jc tarAddOneCloseFail
  cmp ax,512
- jne tarAddOneCloseFail
+ jne tarShortWrite
  ; Up to two 512-byte TAR blocks per DOS I/O. The source length is
  ; never rounded for the header; only the final disk write is padded.
  ; This halves guest DOS 21h traffic without exceeding the 10% DGROUP
  ; growth budget on a 640K XT.
  tarCopyNext:
+ mov ax,tarSizeLo
+ or ax,tarSizeHi
+ jz tarCopySuccess
+ mov cx,1024
+ cmp tarSizeHi,0
+ jne tarReadBlock
+ cmp tarSizeLo,cx
+ jae tarReadBlock
+ mov cx,tarSizeLo
+ tarReadBlock:
  mov bx,tarReadH
  mov ah,3Fh
- mov cx,1024
  mov dx,offset tarBuffer
  call Dos3Call
  jc tarAddOneCloseFail
- or ax,ax
- jz tarCopySuccess
- mov tarBytes,ax
- cmp ax,1024
- je tarBlockFull
+ cmp ax,cx
+ jne tarShortRead
+ ; The recorded header length is the upper bound, even if source grows.
+ sub tarSizeLo,ax
+ sbb tarSizeHi,0
  mov cx,ax
  add cx,511
- and cx,0FE00h        ; round up to whole 512-byte USTAR blocks
+ and cx,0FE00h
  mov tarWriteBytes,cx
  mov di,offset tarBuffer
  add di,ax
  sub cx,ax
  xor al,al
  rep stosb
- jmp tarBlockWrite
- tarBlockFull:
- mov tarWriteBytes,1024
- tarBlockWrite:
  mov bx,tarHandle
  mov ah,40h
  mov cx,tarWriteBytes
@@ -396,25 +499,55 @@ TarAddOne proc near
  call Dos3Call
  jc tarAddOneCloseFail
  cmp ax,tarWriteBytes
- jne tarAddOneCloseFail
- cmp tarBytes,1024
- je tarCopyNext
+ jne tarShortWrite
+ jmp tarCopyNext
  tarCopySuccess:
  mov bx,tarReadH
  mov ah,3Eh
  call Dos3Call
  mov tarReadH,0FFFFh
- mov wasResult,0
- clc
+ jc tarAddOneCloseFail
+ call TarOK
  jmp tarAddOneDone
+ tarShortRead:
+ mov ax,30
+ jmp tarAddOneCloseFail
+ tarShortWrite:
+ mov ax,112
  tarAddOneCloseFail:
+ ; Save the first error before closing source or rolling back output.
+ call TarError
+ cmp tarReadH,0FFFFh
+ je tarRollback
  mov bx,tarReadH
  mov ah,3Eh
  call Dos3Call
  mov tarReadH,0FFFFh
- tarAddOneFail:
- mov wasResult,1
+ tarRollback:
+ cmp tarDirty,0
+ je tarAddOneFailed
+ mov bx,tarHandle
+ mov cx,tarStartHi
+ mov dx,tarStartLo
+ mov ax,4200h
+ call Dos3Call
+ jc tarRollbackFailed
+ xor cx,cx
+ lea dx,tarBuffer
+ mov ah,40h
+ call Dos3Call
+ jnc tarAddOneFailed
+ tarRollbackFailed:
+ ; A damaged archive must not accept any more entries or report success.
+ mov tarPoison,ax
+ or ax,ax
+ jnz tarAddOneFailed
+ mov tarPoison,112
+ tarAddOneFailed:
  stc
+ jmp tarAddOneDone
+ tarAddOneFail:
+ call TarError
  tarAddOneDone:
  pop es
  pop di
@@ -433,37 +566,46 @@ TarClose proc near
  push dx
  push di
  push es
+ mov ax,6
  cmp tarHandle,0FFFFh
  je tarCloseFail
+ mov ax,tarPoison
+ or ax,ax
+ jnz tarCloseWithError
  mov ax,ds
  mov es,ax
  lea di,tarBuffer
  xor ax,ax
- mov cx,256
+ mov cx,512
  rep stosw
- mov cx,2
- tarCloseNext:
- push cx
  mov bx,tarHandle
  mov ah,40h
- mov cx,512
+ mov cx,1024
  mov dx,offset tarBuffer
  call Dos3Call
- pop cx
- jc tarCloseFail
- cmp ax,512
- jne tarCloseFail
- loop tarCloseNext
+ jc tarCloseWithError
+ cmp ax,1024
+ je tarCloseHandle
+ mov ax,112
+ tarCloseWithError:
+ ; Still close the handle; report the first error.
+ push ax
+ mov bx,tarHandle
+ mov ah,3Eh
+ call Dos3Call
+ pop ax
+ mov tarHandle,0FFFFh
+ jmp tarCloseFail
+ tarCloseHandle:
  mov bx,tarHandle
  mov ah,3Eh
  call Dos3Call
  mov tarHandle,0FFFFh
- mov wasResult,0
- clc
+ jc tarCloseFail
+ call TarOK
  jmp tarCloseDone
  tarCloseFail:
- mov wasResult,1
- stc
+ call TarError
  tarCloseDone:
  pop es
  pop di

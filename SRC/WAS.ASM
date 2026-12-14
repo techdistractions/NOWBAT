@@ -1,4 +1,4 @@
-; NOWBAT 0.0.55: compact Windows Automated Scripting runtime (8088 baseline).
+; NOWBAT 0.0.56: compact Windows Automated Scripting runtime (8088 baseline).
 ; Tiny 8086 Win16 interpreter; native evidence is required for runtime PASS.
 ; The executor is intentionally line-at-a-time. GOTO scans the script on disk.
 .8086
@@ -82,7 +82,10 @@ extrn wasWord:byte ; storage in final zero arena (WASUI.ASM)
 extrn wasLHS:byte ; storage in final zero arena (WASUI.ASM)
 wasOp          db 16 dup(0)
 extrn wasRHS:byte ; storage in final zero arena (WASUI.ASM)
-wasCharacter   db 0
+; Read-ahead borrows the screenshot row only between SNAP calls.
+extrn snapRow:byte
+wasReadPos     dw 0
+wasReadLen     dw 0
 wasScriptH     dw 0FFFFh
 wasLineNo      dw 0
 wasNextSI      dw 0
@@ -168,7 +171,7 @@ extrn wasRawTail:byte ; storage in final zero arena (WASUI.ASM)
 wasTraceH      dw 0FFFFh
 wasTracePath   db 'EARLY.LOG',0
 traceTask      db 'WAS_INITTASK',0
-traceBuild     db 'NOWBAT_BUILD=W054',0 ; resident startup identity for audit
+traceBuild     db 'NOWBAT_BUILD=W094',0 ; resident startup identity for audit
 traceApp       db 'WAS_INITAPP',0
 traceVersion   db 'WAS_VERSION=',0
 traceWinFlags  db 'WAS_WINFLAGS=',0
@@ -257,8 +260,9 @@ wasCmdDone:
  xor cx,cx
  lea dx,wasTracePath
  call Dos3Call
- jc wasQuitFail
+ jc wasTraceUnavailable
  mov wasTraceH,ax
+wasTraceUnavailable:
  lea si,traceTask
  call TraceLine
  lea si,traceBuild
@@ -3026,11 +3030,8 @@ commandGosub:
  mov ax,wasSubDepth
  cmp ax,4
  jae wasCmdFailure
- mov bx,wasScriptH
- xor cx,cx
- xor dx,dx
- mov ax,4201h
- call Dos3Call
+ ; Rewind unread bytes to recover the logical caller position.
+ call WasScriptSync
  jc wasCmdFailure
  mov si,wasSubDepth
  shl si,1
@@ -3057,6 +3058,7 @@ commandReturn:
  mov ax,4200h
  call Dos3Call
  jc wasCmdFailure
+ call WasScriptInvalidate
  jmp wasLoop
 commandIf:
  ; IF <value> (=|<>|EQ|NE) <value> [THEN] GOTO|GOSUB <label>
@@ -3327,6 +3329,13 @@ wasSnapReady:
  lea si,wasSnapPath
  lea di,wasInput
  call CopyString260
+ ; SNAP owns snapRow; preserve unread script bytes by rewinding first.
+ call WasScriptSync
+ jnc wasSnapBufferReady
+ mov wasErrorCode,ax
+ mov wasResult,1
+ jmp wasLoop
+wasSnapBufferReady:
  call SnapDo
  lea si,traceSnapBios
  call TraceText
@@ -3613,7 +3622,42 @@ traceHexStore:
  ret
 TraceHexLine endp
 
-; ReadLine: single-byte disk streaming to avoid script storage in memory.
+; Script position is DOS's physical position minus unread read-ahead.
+; Synchronize before saving a return address or giving snapRow to SNAP.
+; On success DX:AX is the logical position and the buffer is empty.
+; On failure keep the old indices; the caller reports the seek error.
+WasScriptSync proc near
+ push bx
+ push cx
+ mov bx,wasScriptH
+ mov dx,wasReadLen
+ sub dx,wasReadPos
+ neg dx
+ ; sign-extend the negative 16-bit displacement to CX:DX.
+ xor cx,cx
+ or dx,dx
+ jz wasScriptSeekCurrent
+ dec cx
+wasScriptSeekCurrent:
+ mov ax,4201h
+ call Dos3Call
+ jc wasScriptSyncDone
+ call WasScriptInvalidate
+wasScriptSyncDone:
+ pop cx
+ pop bx
+ ret
+WasScriptSync endp
+
+; MOV and RET preserve the seek's carry and DX:AX result.
+WasScriptInvalidate proc near
+ mov wasReadPos,0
+ mov wasReadLen,0
+ ret
+WasScriptInvalidate endp
+
+; ReadLine: 512-byte DOS read-ahead using the idle screenshot row.
+; All input is consumed in order, including CR/LF and partial final lines.
 ; Carry set only on EOF with no buffered data.
 ReadLine proc near
  push bx
@@ -3624,17 +3668,25 @@ ReadLine proc near
  lea di,wasLine
  mov cx,259
 wasReadChar:
+ mov bx,wasReadPos
+ cmp bx,wasReadLen
+ jb wasReadBuffered
  mov bx,wasScriptH
  mov ah,3Fh
- mov dx,offset wasCharacter
+ mov dx,offset snapRow
  push cx
- mov cx,1
+ mov cx,512
  call Dos3Call
  pop cx
  jc wasLineIOError
  or ax,ax
  jz wasLineEOF
- mov al,wasCharacter
+ mov wasReadLen,ax
+ mov wasReadPos,0
+ xor bx,bx
+wasReadBuffered:
+ mov al,snapRow[bx]
+ inc wasReadPos
  cmp al,13
  je wasReadChar
  cmp al,10
@@ -4207,6 +4259,9 @@ FindVar endp
 
 StoreVar proc near
  ; wasWord / wasInput; create or overwrite one of 8 slots.
+ ; Report exhaustion without changing any of the eight existing slots.
+ ; Success deliberately preserves the previous operation status, allowing
+ ; SET to capture RESULT and ERRORCODE consecutively after a failed command.
  push ax
  push bx
  push cx
@@ -4225,7 +4280,11 @@ StoreVar proc near
 wasStoreNewVar:
  mov ax,wasVarCount
  cmp ax,8
- jae wasStoreDone
+ jb wasStoreHasSpace
+ mov wasResult,1
+ mov wasErrorCode,8
+ jmp wasStoreDone
+wasStoreHasSpace:
  inc wasVarCount
  mov dx,ax
  ; name slot = index*16
@@ -4413,6 +4472,7 @@ wasLabelReady:
  mov ax,4200h
  call Dos3Call
  jc wasLabelMissing
+ call WasScriptInvalidate
 wasSeekLabel:
  call ReadLine
  jc wasLabelMissing

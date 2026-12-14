@@ -24,12 +24,12 @@
 ;   Only one WAS script executes at once; this module is non-reentrant.
 ;
 ; File semantics:
-;   COPY replaces an existing destination (DOS 3Ch) and removes its partial
-;   output on copy error. MOVE tries DOS rename first; on error 17 (different
+;   COPY rejects canonical self-copy and opens existing destinations without
+;   truncation. Only newly created partial outputs are deleted on error. MOVE tries DOS rename first; on error 17 (different
 ;   device) it performs COPY then deletes source only after full success.
 ;   REN never replaces an existing file or crosses drives. Wildcards are
 ;   accepted for DIR only, not for the other filesystem operations.
-;   COPY source/destination must be different (case-insensitive path text).
+;   COPY source/destination must identify different ordinary DOS files.
 .8086
 .model small
 extrn Dos3Call:far
@@ -38,15 +38,18 @@ extrn LogLine:near
 extrn wasInput:byte
 extrn wasLHS:byte
 extrn wasLine:byte
+extrn wasRHS:byte
 extrn wasResult:word
 extrn wasErrorCode:word
-PUBLIC FsUnary,FsBinary,FsDir,FsPwd
+PUBLIC FsUnary,FsBinary,FsDir,FsPwd,FsCanonical,FsDiskHandle
 
 .data
 fsSourceH   dw 0FFFFh            ; open source, or FFFFh when closed
 fsDestH     dw 0FFFFh            ; open destination, or FFFFh when closed
 fsLastError dw 0                ; survives DOS close/unlink cleanup
 fsMode      db 0                ; 0=COPY, 1=REN, 2=MOVE
+fsDestNew   db 0                ; unlink only when this call created the file
+fsLocalOnly db 0                ; DOS 2 local path normalizer, no TRUENAME
 extrn fsDta:byte ; DOS findfirst DTA: name at +30
 fsOldDta    dw 0,0              ; old offset, segment
 
@@ -134,31 +137,81 @@ FsCopy proc near
  push di
  mov fsSourceH,0FFFFh
  mov fsDestH,0FFFFh
- ; Protect the common same-path case before the destructive DOS create.
- lea si,wasLHS
- lea di,wasInput
- call EqualStrings
- jnc fsCopyDifferent
- ; Bail out before opening either handle: never truncate own source.
- mov ax,5
- stc
- jmp fsCopyExit
-fsCopyDifferent:
- mov ax,3D00h                ; source open, read only
+ mov fsDestNew,0
+ ; Open source before resolution so a missing file returns its real DOS error.
+ mov ax,3D00h
  lea dx,wasLHS
  call Dos3Call
  jnc fsCopySourceOpened
- jmp fsCopyError           ; unconditional JMP can be near on 8086
+ jmp fsCopyError
 fsCopySourceOpened:
  mov fsSourceH,ax
- xor cx,cx                   ; clear normal file attributes
- mov ah,3Ch                  ; create/truncate destination
+ mov bx,ax
+ call FsDiskHandle
+ jnc fsCopySourceDisk
+ jmp fsCopyError
+fsCopySourceDisk:
+ ; Canonical paths occupy dead parser scratch; no extra transfer buffer.
+ lea si,wasLHS
+ lea di,wasLine
+ call FsCanonical
+ jnc fsCopySourceNamed
+ jmp fsCopyError
+fsCopySourceNamed:
+ lea si,wasInput
+ lea di,wasRHS
+ call FsCanonical
+ jnc fsCopyDestNamed
+ jmp fsCopyError
+fsCopyDestNamed:
+ lea si,wasLine
+ lea di,wasRHS
+ call EqualStrings
+ jnc fsCopyDifferent
+ mov ax,5
+ jmp fsCopyError
+fsCopyDifferent:
+ ; An existing destination is NOT truncated on open. Even an unrecognised
+ ; alias cannot erase the source: both handles start at offset zero and
+ ; write identical bytes for a self-copy. Truncate only after complete EOF.
+ mov ax,3D01h
  lea dx,wasInput
  call Dos3Call
- jnc fsCopyDestOpened
+ jnc fsCopyExisting
+ cmp ax,2                     ; only file-not-found permits DOS create
+ je fsCopyCreate
  jmp fsCopyError
-fsCopyDestOpened:
+fsCopyExisting:
  mov fsDestH,ax
+ ; DOS2 cannot establish alias identity through mapped drives. Do not
+ ; overwrite an existing cross-drive MOVE target and then delete the source.
+ cmp fsMode,2
+ jne fsCopyCheckDest
+ cmp fsLocalOnly,0
+ je fsCopyCheckDest
+ mov ax,5
+ jmp fsCopyError
+fsCopyCreate:
+ xor cx,cx
+ mov ah,5Bh                  ; DOS 3+: create new, never truncate on a race
+ cmp fsLocalOnly,0
+ je fsCopyCreateNew
+ mov ah,3Ch                  ; DOS 2: only after file-not-found open
+fsCopyCreateNew:
+ lea dx,wasInput
+ call Dos3Call
+ jnc fsCopyNewOpened
+ jmp fsCopyError
+fsCopyNewOpened:
+ mov fsDestH,ax
+ mov fsDestNew,1
+fsCopyCheckDest:
+ mov bx,fsDestH
+ call FsDiskHandle
+ jnc fsCopyRead
+ ; Do not try to unlink a device name.
+ mov fsDestNew,0
+ jmp fsCopyError
 fsCopyRead:
  mov bx,fsSourceH
  mov ah,3Fh                  ; DOS sequential read
@@ -183,28 +236,39 @@ fsCopyWriteOk:
  mov ax,112                  ; DOS disk full / short write
  jmp fsCopyError
 fsCopyDone:
+ ; A zero-byte DOS write sets EOF at the completed copy position, including
+ ; empty files and replacements shorter than the original destination.
+ mov bx,fsDestH
+ xor cx,cx
+ lea dx,wasLine
+ mov ah,40h
+ call Dos3Call
+ jc fsCopyError
  mov bx,fsDestH
  mov ah,3Eh
  call Dos3Call
- mov fsDestH,0FFFFh
  jc fsCopyError
+ mov fsDestH,0FFFFh
  mov bx,fsSourceH
  mov ah,3Eh
  call Dos3Call
- mov fsSourceH,0FFFFh
  jc fsCopyError
+ mov fsSourceH,0FFFFh
  xor ax,ax
  clc
  jmp fsCopyExit
 fsCopyError:
  mov fsLastError,ax          ; close/cleanup overwrites AX
  cmp fsDestH,0FFFFh
- je fsCopyCloseSource
+ je fsCopyRemoveNew
  mov bx,fsDestH
  mov ah,3Eh
  call Dos3Call
  mov fsDestH,0FFFFh
- ; An incomplete destination must not be left as apparently valid data.
+fsCopyRemoveNew:
+ ; Never unlink a pre-existing destination: it might be an unknown alias.
+ cmp fsDestNew,0
+ je fsCopyCloseSource
  lea dx,wasInput
  mov ah,41h
  call Dos3Call
@@ -227,6 +291,340 @@ fsCopyExit:
  pop bx
  ret
 FsCopy endp
+
+; BX=open handle. DOS 2+ IOCTL device info distinguishes ordinary files
+; from CON/NUL/PRN etc. No writes to a device through COPY.
+FsDiskHandle proc near
+ push dx
+ mov ax,4400h
+ call Dos3Call
+ jc fsDiskDone
+ test dx,0080h
+ jz fsDiskOk
+ mov ax,5
+ stc
+ jmp fsDiskDone
+fsDiskOk:
+ clc
+fsDiskDone:
+ pop dx
+ ret
+FsDiskHandle endp
+
+; DS:SI path, DS:DI at least 260 bytes of scratch. CF/AX=DOS error on
+; failure. Preserve BX,CX,DX,SI,DI,ES,BP. DOS 3+ TRUENAME resolves local
+; drive/path aliases; any error is a safe failure, not a destructive fallback.
+; DOS 2.x has no TRUENAME: resolve conventional ASCII 8.3 local FAT paths
+; using current drive/current directory and dot components. Unknown or
+; ambiguous syntax is rejected. No assumptions about network redirectors.
+FsCanonical proc near
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push bp
+ push ds
+ pop es
+ cld
+ mov fsLocalOnly,0
+ push si
+ push di
+ mov ax,3000h
+ call Dos3Call
+ pop di
+ pop si
+ cmp al,3
+ jb fsCanonLocal
+ mov ah,60h
+ call Dos3Call
+ jmp fsCanonDone
+fsCanonLocal:
+ mov fsLocalOnly,1
+ mov bp,di
+ cmp byte ptr [si],0
+ jne fsCanonNotEmpty
+ jmp fsCanonBad
+fsCanonNotEmpty:
+ cmp byte ptr [si+1],':'
+ jne fsCanonDefaultDrive
+ lodsb
+ inc si
+ and al,0DFh
+ cmp al,'A'
+ jae fsCanonDriveMin
+ jmp fsCanonBad
+fsCanonDriveMin:
+ cmp al,'Z'
+ jbe fsCanonDriveLetter
+ jmp fsCanonBad
+fsCanonDefaultDrive:
+ push si
+ push di
+ mov ah,19h
+ call Dos3Call
+ pop di
+ pop si
+ add al,'A'
+fsCanonDriveLetter:
+ mov dl,al
+ sub dl,'A'-1
+ stosb
+ mov al,':'
+ stosb
+ mov al,5Ch
+ stosb
+ cmp byte ptr [si],5Ch
+ jne fsCanonShort1
+ jmp fsCanonSkipSep
+fsCanonShort1:
+ cmp byte ptr [si],'/'
+ jne fsCanonShort2
+ jmp fsCanonSkipSep
+fsCanonShort2:
+ ; DOS 47h supplies a drive-relative directory without a leading slash.
+ push si
+ push di
+ mov si,di
+ mov ah,47h
+ call Dos3Call
+ pop di
+ pop si
+ jnc fsCanonScanCwd
+ jmp fsCanonDone
+fsCanonScanCwd:
+ cmp byte ptr [di],0
+ je fsCanonCwdEnd
+ cmp byte ptr [di],32
+ ja fsCanonCwdPrintable
+ jmp fsCanonBad
+fsCanonCwdPrintable:
+ cmp byte ptr [di],127
+ jb fsCanonCwdNext
+ jmp fsCanonBad
+fsCanonCwdNext:
+ inc di
+ mov ax,di
+ sub ax,bp
+ cmp ax,64
+ jb fsCanonScanCwd
+ jmp fsCanonBad
+fsCanonCwdEnd:
+ lea ax,[bp+3]
+ cmp di,ax
+ je fsCanonNext
+ mov al,5Ch
+ stosb
+ jmp fsCanonNext
+fsCanonSkipSep:
+ inc si
+fsCanonNext:
+ mov al,[si]
+ cmp al,5Ch
+ je fsCanonSkipSep
+ cmp al,'/'
+ je fsCanonSkipSep
+ or al,al
+ jnz fsCanonComponent
+ jmp fsCanonFinish
+fsCanonComponent:
+ cmp al,'.'
+ je fsCanonShort3
+ jmp fsCanonName
+fsCanonShort3:
+ mov al,[si+1]
+ or al,al
+ jz fsCanonDot
+ cmp al,5Ch
+ je fsCanonDot
+ cmp al,'/'
+ je fsCanonDot
+ cmp al,'.'
+ je fsCanonShort4
+ jmp fsCanonName
+fsCanonShort4:
+ mov al,[si+2]
+ or al,al
+ jz fsCanonParent
+ cmp al,5Ch
+ je fsCanonParent
+ cmp al,'/'
+ je fsCanonParent
+ jmp fsCanonBad
+fsCanonDot:
+ inc si
+ jmp fsCanonNext
+fsCanonParent:
+ add si,2
+ lea bx,[bp+3]
+ cmp di,bx
+ ja fsCanonShort5
+ jmp fsCanonNext
+fsCanonShort5:
+ dec di                       ; trailing separator of previous component
+fsCanonBack:
+ cmp di,bx
+ ja fsCanonShort6
+ jmp fsCanonNext
+fsCanonShort6:
+ cmp byte ptr [di-1],5Ch
+ jne fsCanonShort7
+ jmp fsCanonNext
+fsCanonShort7:
+ dec di
+ jmp fsCanonBack
+fsCanonName:
+ xor cx,cx                    ; basename length before dot
+ xor dx,dx                    ; extension length, DL=extension active
+fsCanonChar:
+ lodsb
+ or al,al
+ jnz fsCanonShort8
+ jmp fsCanonNameEnd
+fsCanonShort8:
+ cmp al,5Ch
+ jne fsCanonShort9
+ jmp fsCanonNameEnd
+fsCanonShort9:
+ cmp al,'/'
+ jne fsCanonShort10
+ jmp fsCanonNameEnd
+fsCanonShort10:
+ cmp al,'.'
+ jne fsCanonOrdinary
+ cmp dl,0
+ je fsCanonShort11
+ jmp fsCanonBad
+fsCanonShort11:
+ or cx,cx
+ jnz fsCanonShort12
+ jmp fsCanonBad
+fsCanonShort12:
+ mov dl,1
+ jmp fsCanonStore
+fsCanonOrdinary:
+ cmp al,32
+ ja fsCanonShort13
+ jmp fsCanonBad
+fsCanonShort13:
+ cmp al,127
+ jb fsCanonShort14
+ jmp fsCanonBad
+fsCanonShort14:
+ ; Refuse DOS path metacharacters and punctuation that DOS may normalise.
+ cmp al,':'
+ jne fsCanonShort15
+ jmp fsCanonBad
+fsCanonShort15:
+ cmp al,'*'
+ jne fsCanonShort16
+ jmp fsCanonBad
+fsCanonShort16:
+ cmp al,'?'
+ jne fsCanonShort17
+ jmp fsCanonBad
+fsCanonShort17:
+ cmp al,34
+ jne fsCanonShort18
+ jmp fsCanonBad
+fsCanonShort18:
+ cmp al,'<'
+ jne fsCanonShort19
+ jmp fsCanonBad
+fsCanonShort19:
+ cmp al,'>'
+ jne fsCanonShort20
+ jmp fsCanonBad
+fsCanonShort20:
+ cmp al,'|'
+ jne fsCanonShort21
+ jmp fsCanonBad
+fsCanonShort21:
+ cmp al,'+'
+ jne fsCanonShort22
+ jmp fsCanonBad
+fsCanonShort22:
+ cmp al,'='
+ jne fsCanonShort23
+ jmp fsCanonBad
+fsCanonShort23:
+ cmp al,'['
+ jne fsCanonShort24
+ jmp fsCanonBad
+fsCanonShort24:
+ cmp al,']'
+ jne fsCanonShort25
+ jmp fsCanonBad
+fsCanonShort25:
+ cmp al,';'
+ jne fsCanonShort26
+ jmp fsCanonBad
+fsCanonShort26:
+ cmp al,','
+ jne fsCanonShort27
+ jmp fsCanonBad
+fsCanonShort27:
+ cmp dl,0
+ jne fsCanonExt
+ inc cx
+ cmp cx,8
+ jbe fsCanonShort28
+ jmp fsCanonBad
+fsCanonShort28:
+ jmp fsCanonStore
+fsCanonExt:
+ inc dh
+ cmp dh,3
+ jbe fsCanonShort29
+ jmp fsCanonBad
+fsCanonShort29:
+fsCanonStore:
+ stosb
+ mov ax,di
+ sub ax,bp
+ cmp ax,126
+ jb fsCanonShort30
+ jmp fsCanonBad
+fsCanonShort30:
+ jmp fsCanonChar
+fsCanonNameEnd:
+ or cx,cx
+ jz fsCanonBad
+ dec si                       ; process delimiter or NUL in outer loop
+ cmp dl,0
+ je fsCanonNameSep
+ cmp dh,0
+ jne fsCanonNameSep
+ dec di                       ; DOS treats trailing dot as empty extension
+fsCanonNameSep:
+ mov al,5Ch
+ stosb
+ jmp fsCanonNext
+fsCanonFinish:
+ lea ax,[bp+3]
+ cmp di,ax
+ jbe fsCanonTerminate
+ dec di                       ; final file must not have a trailing separator
+fsCanonTerminate:
+ mov byte ptr [di],0
+ xor ax,ax
+ clc
+ jmp fsCanonDone
+fsCanonBad:
+ mov ax,87
+ stc
+fsCanonDone:
+ pop bp
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ ret
+FsCanonical endp
+
 
 ; Unsorted, streaming DOS findfirst/findnext directory listing. Each 8.3
 ; basename is written as one line into the current WAS log. No RAM array.

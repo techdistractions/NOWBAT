@@ -1,4 +1,4 @@
-# NOWBAT 0.0.55
+# NOWBAT 0.0.56
 
 A lightweight Windows automation script runner for Windows 1.01, Windows 2.x and Windows 3.0 real mode on 8086/8088-compatible PCs. Run applications, synchronize with windows and files, automate mouse and keyboard input, capture BMP screenshots, and collect evidence in uncompressed TAR archives.
 
@@ -147,7 +147,7 @@ FAST returns `%RESULT%=2` for unsupported modes instead of silently falling back
 
 ## Build from source
 
-On a Windows build PC, install [JWASM](https://github.com/JWasm/JWasm), [NBJWLINK](https://github.com/techdistractions/NBJWLINK) and Python 3. Put the tools on PATH or in `TOOLS`, or configure `JWASM_EXE` and `NBJWLINK_EXE` in a private `MAKE.LOCAL.BAT`. Run `MAKE` to build both targets. The executables are in `DIST/WIN101` and `DIST/WIN300`. MAKE also creates `DIST/NOWBAT_SOURCE_0.0.55.ZIP` and `DIST/NOWBAT_BINARIES_0.0.55.ZIP` (versioned from `VERSION.TXT`). MAKE verifies the exact ZIP contents and prints their full paths and SHA-256 hashes. It does not require DOSBox-X or a Windows guest. The tools may also be located in a sibling `TOOLS` directory (including its `HOST` subdirectory).
+On a Windows build PC, install [JWASM](https://github.com/JWasm/JWasm), [NBJWLINK](https://github.com/techdistractions/NBJWLINK) and Python 3. Put the tools on PATH or in `TOOLS`, or configure `JWASM_EXE` and `NBJWLINK_EXE` in a private `MAKE.LOCAL.BAT`. Run `MAKE` to build both targets. The executables are in `DIST/WIN101` and `DIST/WIN300`. MAKE also creates `DIST/NOWBAT_SOURCE_0.0.56.ZIP` and `DIST/NOWBAT_BINARIES_0.0.56.ZIP` (versioned from `VERSION.TXT`). MAKE verifies the exact ZIP contents and prints their full paths and SHA-256 hashes. It does not require DOSBox-X or a Windows guest. The tools may also be located in a sibling `TOOLS` directory (including its `HOST` subdirectory).
 
 ## Compatibility and limits
 
@@ -156,3 +156,9 @@ GUI automation has been tested with Windows 1.01, 2.x and 3.0 real mode in DOSBo
 One script runs at a time; up to eight variables and four nested GOSUB calls. `WAIT` accepts 0–59,000 ms. `SHELL`/`SHELLWAIT` launch Windows NE programs, not DOS applications, and do not return a DOS ERRORLEVEL. `END` leaves Windows running; `SHUTDOWN` asks Windows to exit.
 
 Released under [The Unlicense](LICENSE). Windows installations and external build tools are not included.
+
+## Reliability
+
+COPY rejects equivalent source and destination paths and character devices. Overwriting a distinct destination is not transactional on I/O failure. TARADD rejects explicit self-inclusion and skips the active archive in wildcard matches; close the active archive before TARCREATE. A ninth new variable returns RESULT=1, ERRORCODE=8; successful SET preserves the previous status. Script reads are buffered between captures. EARLY.LOG is a startup/exit diagnostic trace recreated at launch when writable; reserve that filename.
+
+On DOS 2, cross-drive MOVE may reject an existing destination. The DOSBox-X qualification covered Windows 1/2/3; genuine DOS 2 and disk-full fault recovery have not been independently qualified. Buffered reads reduce DOS calls; actual speed gains depend on the workload and hardware.

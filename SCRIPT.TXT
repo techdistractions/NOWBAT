@@ -26,6 +26,11 @@ Close the selected log.
 COMMAND: SET
 SYNTAX: SET NAME=value
 Set a string variable (max 8; names up to 15 chars, values up to 95).
+Successful SET preserves the previous operation status (including when
+capturing RESULT and ERRORCODE). A ninth new variable
+returns RESULT=1, ERRORCODE=8 and leaves all existing variables intact.
+Updating an existing variable is allowed even when all slots are used.
+Read-only built-ins remain unchanged if assigned.
 
 COMMAND: IF
 SYNTAX: IF left EQ|NE|=|<> right [THEN] GOTO|GOSUB label
@@ -111,11 +116,15 @@ is not a DOS child exit code. Saving/closing is the child's responsibility.
 
 COMMAND: COPY
 SYNTAX: COPY "source" "destination"
-Copy one file; overwrite the destination. No wildcards.
+Copy one file; overwrite the destination. No wildcards. Equivalent source
+and destination paths are rejected (RESULT=1, ERRORCODE=5). Devices are
+rejected. Overwriting a distinct file is not transactional on I/O failure.
 
 COMMAND: MOVE
 SYNTAX: MOVE "source" "destination"
 Move one file. Across drives, copy then delete the source on success.
+On DOS 2, cross-drive MOVE refuses to overwrite an existing destination
+when physical identity cannot be established.
 
 COMMAND: REN
 ALIASES: RENAME
@@ -174,11 +183,14 @@ video drivers and optional output depths 1, 4, 8 and 24 bpp.
 
 COMMAND: TARCREATE
 SYNTAX: TARCREATE "archive.tar"
-Create/truncate an uncompressed TAR archive.
+Create/truncate an uncompressed TAR archive. Close any active archive first.
 
 COMMAND: TARADD
 SYNTAX: TARADD "file-or-wildcard"
-Add a file or matching DOS filenames to the current TAR.
+Add a file or matching DOS filenames to the current TAR. Explicitly adding
+the active archive fails; wildcard enumeration skips the active archive.
+TAR operations return RESULT=1 and ERRORCODE=DOS error on failure.
+A failed entry is rolled back where possible; earlier entries remain.
 
 COMMAND: TARCLOSE
 SYNTAX: TARCLOSE
@@ -313,3 +325,8 @@ SYNTAX: TYPE "Ab 19!?."
   if needed. Do not physically hold modifiers while running either command.
   Invalid syntax, unsupported characters or pre-held keys: RESULT=2, ERRORCODE=87.
   On callback failure attempt release of all script-held keys, RESULT=2 ERRORCODE=50.
+
+EARLY.LOG is an automatic diagnostic startup/exit trace in the initial
+working directory. It is recreated on each run when writable; do not use
+that reserved filename for your script or other data. It is separate from
+WAS.LOG and LOGFILE output. Failure to open EARLY.LOG is nonfatal.

@@ -1,6 +1,15 @@
 NOWBAT - VERSION HISTORY
 ========================
 
+0.0.56
+------
+- Prevented destructive self-copy through equivalent DOS paths.
+- Fixed TAR self-inclusion, error propagation and incomplete entry handling.
+- Added explicit variable-table exhaustion reporting.
+- Buffered script reads while preserving GOTO, GOSUB, RETURN and SNAP.
+- Documented the startup trace and made trace creation nonfatal.
+- Normalized source repository line endings.
+
 0.0.55
 ------
 - Fixed a Windows 1 native menu deadlock during press-drag-release.

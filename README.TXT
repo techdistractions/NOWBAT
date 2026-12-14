@@ -1,4 +1,4 @@
-NOWBAT 0.0.55 - WINDOWS SCRIPT RUNNER
+NOWBAT 0.0.56 - WINDOWS SCRIPT RUNNER
 ==============================
 
 NOWBAT runs simple automation scripts under Windows 1.01, Windows 2.x, and
@@ -49,7 +49,7 @@ On a Windows build PC, install JWASM (assembler) and NBJWLINK (16-bit
 Windows executable linker), plus Python 3 for icons and ZIP creation.
 Run MAKE.BAT in the source directory. See README.md for tool setup.
 MAKE builds both targets and creates versioned source and binary ZIPs
-in DIST, e.g. NOWBAT_SOURCE_0.0.55.ZIP and NOWBAT_BINARIES_0.0.55.ZIP.
+in DIST, e.g. NOWBAT_SOURCE_0.0.56.ZIP and NOWBAT_BINARIES_0.0.56.ZIP.
 These build tools are NOT needed to run NOWBAT.
 
 GUI automation tested in DOSBox-X on Windows 1/2/3 real mode.
@@ -57,3 +57,14 @@ Other drivers, layouts and physical hardware may behave differently.
 Check RESULT and ERRORCODE after automation operations.
 
 License: The Unlicense. See LICENSE.
+
+RELIABILITY
+-----------
+COPY rejects equivalent paths and character devices. Overwriting a distinct
+file is not transactional on I/O failure. On DOS 2, cross-drive MOVE may
+reject an existing destination. TARADD rejects explicit archive self-adds
+and skips the active archive in wildcard matches. Close the active archive
+before TARCREATE. A ninth new variable returns RESULT=1, ERRORCODE=8;
+successful SET preserves the previous status. Script reads are buffered.
+EARLY.LOG is a startup/exit trace recreated when writable; reserve that
+filename in the initial working directory. See SCRIPT.TXT for details.
