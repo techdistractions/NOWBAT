@@ -1,4 +1,4 @@
-; NOWBAT 0.0.54: compact Windows Automated Scripting runtime (8088 baseline).
+; NOWBAT 0.0.55: compact Windows Automated Scripting runtime (8088 baseline).
 ; Tiny 8086 Win16 interpreter; native evidence is required for runtime PASS.
 ; The executor is intentionally line-at-a-time. GOTO scans the script on disk.
 .8086
@@ -151,6 +151,9 @@ wasDragBudget dw 0
 wasDragCapX dw 0
 wasDragCapY dw 0
 wasMouseHeld db 0
+IFNDEF WAS_WIN300
+wasNativeMajor db 0 ; KERNEL.GetVersion low byte: 1 or 2
+ENDIF
 wasMouseAction db 0
 wasFocusSelect db 0
 wasMouseMask db 0
@@ -279,6 +282,10 @@ wasCmdDone:
  lea si,traceVersion
  call TraceText
  call GetVersion
+IFNDEF WAS_WIN300
+ call WasWindowData
+ mov wasNativeMajor,al
+ENDIF
  call TraceHexLine
 IFDEF WAS_WIN300
  lea si,traceWinFlags
@@ -341,7 +348,14 @@ wasLoop:
  mov es,ax
  cld
  ; Only iconic mode pumps messages; normal headless scripts skip UI cost.
+ IFNDEF WAS_WIN300
+ call WasHeldNoYield
+ jc wasLoopNoPump
+ ENDIF
  call UiPump
+ IFNDEF WAS_WIN300
+wasLoopNoPump:
+ ENDIF
  ; USER message dispatch can change DS on early Win1.01: restore before
  ; reading our stop flag or any DOS file handle.
  mov ax,@data
@@ -636,6 +650,12 @@ commandDoEvents:
  call TrimSI
  cmp byte ptr [si],0
  jne wasCmdFailure
+IFNDEF WAS_WIN300
+ ; A requested pump is deferred until release. Never enter USER tracking
+ ; while this task still owes the mouse-up event.
+ call WasHeldNoYield
+ jc wasDoEventsDeferred
+ENDIF
  xor ax,ax
  mov al,uiPumpAny
  push ax
@@ -656,6 +676,9 @@ commandDoEvents:
  cld
  cmp wasStop,0
  jne wasExit
+IFNDEF WAS_WIN300
+wasDoEventsDeferred:
+ENDIF
  mov wasResult,0
  mov wasErrorCode,0
  jmp wasLoop
@@ -1766,9 +1789,32 @@ WasButtonUp proc near
 wasButtonUpBad:
  ret
 WasButtonUp endp
+IFNDEF WAS_WIN300
+; Carry means a Win1 gesture is incomplete. No other registers are changed.
+; Win1 USER's native modal menu loop can monopolise the scheduler until UP.
+; Do not let the injector yield while it still owes that UP. Win2 is unchanged.
+WasHeldNoYield proc near
+ cmp wasNativeMajor,1
+ jne wasHeldMayYield
+ cmp wasMouseHeld,0
+ je wasHeldMayYield
+ stc
+ ret
+wasHeldMayYield:
+ clc
+ ret
+WasHeldNoYield endp
+ENDIF
 WasInputYield proc near
+IFNDEF WAS_WIN300
+ call WasHeldNoYield
+ jc wasInputDeferred
+ENDIF
  call Yield
  call WasWindowData
+IFNDEF WAS_WIN300
+wasInputDeferred:
+ENDIF
  ret
 WasInputYield endp
 keyNameTable label byte
@@ -2416,6 +2462,13 @@ IFDEF WAS_WIN300
  mov uiPumpAny,1        ; pump WM_TIMER even when ShowIcon=NO
 ENDIF
 wasWaitPoll:
+IFNDEF WAS_WIN300
+ ; Bounded DOS-clock delay only while a Win1 gesture is unfinished.
+ ; Other apps cannot process queued input until the release; this is not
+ ; a cooperative wait. Normal WAIT remains unchanged outside the gesture.
+ call WasHeldNoYield
+ jc wasWaitClockOnly
+ENDIF
 IFDEF WAS_WIN300
  cmp wasTimerId,0
  je wasWaitYield
@@ -2434,6 +2487,9 @@ wasWaitPump:
  call UiPump             ; drain optional system menu and timer messages
  cmp wasStop,0
  jne wasWaitStopped
+IFNDEF WAS_WIN300
+wasWaitClockOnly:
+ENDIF
  call WasClockCs
  sub ax,wasWaitStart
  jnc wasWaitDelta
@@ -2458,6 +2514,14 @@ ENDIF
 ; ERRORCODE is the real DOS failure on RESULT=2, zero otherwise.
 ; Reuse the idle SNAP path buffer (no extra 260-byte DGROUP buffer).
 commandWaitFor:
+IFNDEF WAS_WIN300
+ call WasHeldNoYield
+ jnc wasWaitForCanRun
+ mov wasResult,2
+ mov wasErrorCode,87
+ jmp wasLoop
+wasWaitForCanRun:
+ENDIF
  mov wasWaitWindow,0
  call FetchArg
  lea si,wasInput
@@ -2725,6 +2789,14 @@ commandShellNoWait:
 commandShellWait:
  mov ax,1
 wasLaunchWindows:
+IFNDEF WAS_WIN300
+ call WasHeldNoYield
+ jnc wasLaunchCanRun
+ mov wasResult,2
+ mov wasErrorCode,87
+ jmp wasLoop
+wasLaunchCanRun:
+ENDIF
  mov wasTemp,ax             ; transient wait flag; not a permanent buffer
  call FetchArg
  cmp byte ptr wasInput,0

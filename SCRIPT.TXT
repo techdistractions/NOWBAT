@@ -50,7 +50,8 @@ shutdown. Use IF/GOTO for a nonfatal check.
 
 COMMAND: WAIT
 SYNTAX: WAIT milliseconds
-Cooperative pause, 0 through 59000 milliseconds.
+Cooperative pause, 0 through 59000 milliseconds. On Windows 1 while a
+script-held mouse button is down, this is a clock-only delay.
 
 COMMAND: MOUSEMOVE
 SYNTAX: MOUSEMOVE x,y
@@ -69,6 +70,7 @@ Process up to eight pending task messages, cooperatively yield once, and
 return. Works with SHOWICON=NO; does not wait for events or prove that an
 application has finished repainting. RESULT=0, ERRORCODE=0 on completion.
 Use a witness file and WAITFOR FILE when a definite state is required.
+On Windows 1, DOEVENTS is deferred while a script-held button is down.
 
 COMMAND: WAITFOR
 SYNTAX: WAITFOR FILE "path" TIMEOUT milliseconds
@@ -261,6 +263,21 @@ if the driver cannot reach the exact point, RESULT=2 ERRORCODE=0. Buttons
 persist between commands. RESULT=2, ERRORCODE=87 means invalid input or
 transition; ERRORCODE=50 means the native callback is unavailable.
 %MOUSEHELD% is the injected button mask (1 left, 2 right), not physical state.
+
+On Windows 1, native menus use a held-button gesture: move to the menu
+heading, press the left button, move to the desired item and release.
+While a script holds a mouse button, NOWBAT defers cooperative yields and
+message pumping until release. WAIT is then a clock-only delay; DOEVENTS
+is deferred. WAITFOR and SHELL/SHELLWAIT return RESULT=2, ERRORCODE=87
+while a button is held. Keep gestures short and release before waiting for
+application state. Windows 2/3 retain normal cooperative scheduling.
+
+Example (illustrative screen coordinates for a Windows 1 menu):
+    MOUSEMOVE 16,26
+    MOUSEDOWN LEFT
+    MOUSEMOVE 20,36
+    MOUSEUP LEFT
+    DOEVENTS
 
 COMMAND: RELEASEINPUT
 SYNTAX: RELEASEINPUT

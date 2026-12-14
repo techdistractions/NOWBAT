@@ -1,6 +1,12 @@
 NOWBAT - VERSION HISTORY
 ========================
 
+0.0.55
+------
+- Fixed a Windows 1 native menu deadlock during press-drag-release.
+- Deferred cooperative processing during held-button gestures on Windows 1.
+- Preserved existing script syntax and Windows 2/3 input behaviour.
+
 0.0.54
 ------
 - Added DOEVENTS and bounded WAITFOR FILE / WAITFOR WINDOW commands.

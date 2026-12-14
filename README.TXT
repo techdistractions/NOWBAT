@@ -1,4 +1,4 @@
-NOWBAT 0.0.54 - WINDOWS SCRIPT RUNNER
+NOWBAT 0.0.55 - WINDOWS SCRIPT RUNNER
 ==============================
 
 NOWBAT runs simple automation scripts under Windows 1.01, Windows 2.x, and
@@ -35,13 +35,21 @@ filenames where possible. Screenshots are BMP; TAR output is uncompressed.
 NOWBAT supports native mouse and keyboard automation, window selection,
 window readiness, KEYCOMBO and TYPE (US printable ASCII). See SCRIPT.TXT.
 
+On Windows 1, native menus use a held-button gesture: move to the menu
+heading, press the left button, move to the desired item and release.
+While a script holds a mouse button, NOWBAT defers cooperative yields and
+message pumping until release. WAIT is then a clock-only delay; DOEVENTS
+is deferred. WAITFOR and SHELL/SHELLWAIT return RESULT=2, ERRORCODE=87
+while a button is held. Keep gestures short and release before waiting for
+application state. Windows 2/3 retain normal cooperative scheduling.
+
 BUILDING FROM SOURCE
 --------------------
 On a Windows build PC, install JWASM (assembler) and NBJWLINK (16-bit
 Windows executable linker), plus Python 3 for icons and ZIP creation.
 Run MAKE.BAT in the source directory. See README.md for tool setup.
 MAKE builds both targets and creates versioned source and binary ZIPs
-in DIST, e.g. NOWBAT_SOURCE_0.0.54.ZIP and NOWBAT_BINARIES_0.0.54.ZIP.
+in DIST, e.g. NOWBAT_SOURCE_0.0.55.ZIP and NOWBAT_BINARIES_0.0.55.ZIP.
 These build tools are NOT needed to run NOWBAT.
 
 GUI automation tested in DOSBox-X on Windows 1/2/3 real mode.
