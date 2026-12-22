@@ -1,4 +1,4 @@
-; NOWBAT 0.0.56: compact Windows Automated Scripting runtime (8088 baseline).
+; NOWBAT 0.0.57: compact Windows Automated Scripting runtime (8088 baseline).
 ; Tiny 8086 Win16 interpreter; native evidence is required for runtime PASS.
 ; The executor is intentionally line-at-a-time. GOTO scans the script on disk.
 .8086
@@ -11,7 +11,7 @@ extrn InitApp:far
 extrn GetVersion:far
 PUBLIC Dos3Call,wasErrorCode,LogLine,EqualStrings
 PUBLIC wasInst,wasStop
-extrn UiOpen:near,UiClose:near,UiPump:near
+extrn UiOpen:near,UiClose:near,UiPump:near,UiHide:near
 extrn WasZeroStart:byte,WasZeroEnd:byte
 extrn uiFailStage:byte
 extrn uiPumpAny:byte
@@ -110,13 +110,14 @@ extrn wasExecPath:byte ; storage in final zero arena (WASUI.ASM)
 wasCmdTail     db 0,128 dup(0)
 wasShow        dw 2,1
 wasExecBlock   dw 0,offset wasCmdTail,0,offset wasShow,0,0,0
+; LS03: use existing expression scratch during synchronous SHELLWAIT.
+lsPriorUsage dw 0
 wasShellUsage  dw 0        ; baseline usage for the launched Win16 instance
 ; Win1-only, closed 8-byte native wait witness: handle/base/poll/phase.
 ; Phase 1=baseline, 2=poll active, 3=module usage fell. Audit-only
 ; reporting: never treat a marker file as a replacement for Windows usage.
 wasWaitInfo    dw 4 dup(0)
 wasWaitFile    db 'SWWAIT.DAT',0
-wasWaitTrace   db 0
 wasRC          db 0
 wasShutdown    db 0
 wasStop        db 0         ; set only by optional iconic system-menu Close
@@ -191,11 +192,8 @@ traceShellAX    db 'SHELL_LOAD_AX=',0
 traceShellDone  db 'SHELLWAIT_COMPLETED',0
 traceShellFail  db 'SHELL_LAUNCH_ERROR=',0
 traceShellStop  db 'SHELLWAIT_CANCELLED',0
-IFDEF WAS_WIN300
-traceAPI       db 'WAS_SHUTDOWN_API=USER.7',0
-ELSE
-traceAPI       db 'WAS_SHUTDOWN_API=USER.2',0
-ENDIF
+lsUser db 'USER',0
+traceAPI db 'WAS_SHUTDOWN_API',0
 shutdownBad    db 'SHUTFAIL.LOG',0
 
 .code
@@ -589,7 +587,8 @@ commandShowIconYes:
  mov wasResult,0
  jmp wasLoop
 commandShowIconNo:
- call UiClose
+ call UiHide
+ jc wasIconError
  lea si,wasCommand
  call TraceLine
  mov wasResult,0
@@ -2866,6 +2865,14 @@ wasWinTailCopy:
 wasWinTailEnd:
  mov byte ptr [di],0
  mov byte ptr wasCmdTail,cl
+ ; LS02: module-name lifecycle. Capture prelaunch usage, not a
+ ; potentially stale instance handle returned after a short-lived task.
+ cmp wasTemp,0
+ je lsLaunchReady
+ call LsModuleName
+ call LsModuleUsage
+ mov lsPriorUsage,ax
+lsLaunchReady:
  ; FAR PASCAL: push first argument (far module path), then second
  ; argument (far pointer to 14-byte Win16 parameter block).
  mov ax,ds
@@ -2903,93 +2910,22 @@ wasWinTailEnd:
  jne wasWindowsWait
  jmp wasLoop              ; SHELL returns immediately
 wasWindowsWait:
- ; NOWBAT records the usage count directly after LoadModule and waits
- ; for it to fall, NOT for the entire module's count to become zero.
- ; Another instance of the same executable may remain running.
- push word ptr wasLHS
- call GetModuleUsage      ; FAR PASCAL: one WORD instance handle
- ; The Win1 loader/task scheduler is allowed to change DS/ES. Keep the
- ; return AX across the repair before touching interpreter-owned data.
- mov bx,ax
- mov ax,@data
- mov ds,ax
- mov es,ax
- cld
- mov ax,bx
- mov wasShellUsage,ax
- or ax,ax
- jnz wasWinWaitUsageOk
- mov wasShellUsage,1      ; NOWBAT's Win1 loader race fallback
-wasWinWaitUsageOk:
- ; WIN101 evidence is closed immediately; EARLY.LOG remains open until exit.
- ; Unlike WCHILD.OK, this records what the Windows loader actually reports.
- push ax
- call GetVersion
- mov bx,ax
- mov ax,@data
- mov ds,ax
- mov es,ax
- cld
- mov wasWaitTrace,0
- cmp bl,1
- jne wasWaitInitDone
- mov wasWaitTrace,1
- mov ax,word ptr wasLHS
- mov wasWaitInfo,ax
- mov ax,wasShellUsage
- mov wasWaitInfo+2,ax
- mov wasWaitInfo+4,ax
- mov word ptr wasWaitInfo+6,1
- call SaveWaitInfo
-wasWaitInitDone:
- pop ax
+ ; Defer USER message retrieval while nested loaders are active.
+ ; Cooperative Yield remains mandatory; normal script dispatch resumes
+ ; after the module reference count returns to its prelaunch baseline.
 wasWinWaitPoll:
- mov ax,@data
- mov ds,ax
- mov es,ax
- cld
- push word ptr wasLHS
- call GetModuleUsage
- mov bx,ax
- mov ax,@data
- mov ds,ax
- mov es,ax
- cld
- mov ax,bx
- cmp wasWaitTrace,0
- je wasWaitPollChecked
- cmp word ptr wasWaitInfo+6,1
- je wasWaitPollChanged
- cmp ax,wasWaitInfo+4
- je wasWaitPollChecked
-wasWaitPollChanged:
- mov wasWaitInfo+4,ax
- mov word ptr wasWaitInfo+6,2
- call SaveWaitInfo
-wasWaitPollChecked:
- cmp ax,wasShellUsage
- jb wasWinChildDone
- call UiPump
- mov ax,@data
- mov ds,ax
- mov es,ax
- cld
+ call LsModuleUsage
+ cmp ax,lsPriorUsage
+ jbe wasWinChildDone
  cmp wasStop,0
  jne wasWinWaitCancelled
- call Yield              ; cooperative, no busy spin on a 4.77 MHz 8088
- jmp wasWinWaitPoll
-wasWinChildDone:
- mov bx,ax
+ call Yield
  mov ax,@data
  mov ds,ax
  mov es,ax
  cld
- cmp wasWaitTrace,0
- je wasWinWaitTraceDone
- mov wasWaitInfo+4,bx
- mov word ptr wasWaitInfo+6,3
- call SaveWaitInfo
-wasWinWaitTraceDone:
+ jmp wasWinWaitPoll
+wasWinChildDone:
  lea si,traceShellDone
  call TraceLine
  mov wasResult,0
@@ -3385,11 +3321,23 @@ wasQuitFail:
  call TraceLine
  mov wasRC,1
 wasExit:
+ cmp wasShutdown,0
+ je lsExitRelease
+ mov word ptr wasWaitInfo+6,30
+ call SaveWaitInfo
+lsExitRelease:
  call WasReleaseAll
  ; Return the optional iconic window before closing files/Windows.
+ cmp wasShutdown,0
+ je lsExitClose
+ mov word ptr wasWaitInfo+6,31
+ call SaveWaitInfo
+lsExitClose:
  call UiClose
  cmp wasShutdown,0
  je wasNoTarClose
+ mov word ptr wasWaitInfo+6,32
+ call SaveWaitInfo
  ; Uncompressed archive must be terminated before Windows goes away.
  ; TarClose on an unopened archive is harmless to the shutdown path.
  call TarClose
@@ -3420,19 +3368,66 @@ wasTraceClose:
 wasTraceClosed:
  cmp wasShutdown,0
  je wasDosTerminate
+ ; LS05: select shutdown API by native host, not NE profile.
+ mov word ptr wasWaitInfo+6,33
+ call SaveWaitInfo
 IFDEF WAS_WIN300
- ; BOOL FAR PASCAL ExitWindows(DWORD reserved, WORD returnCode).
- xor ax,ax
- push ax                  ; reserved high
- push ax                  ; reserved low
- push ax                  ; returnCode
- call ExitWindows
+ jmp lsExitModern
 ELSE
- ; Original Win1/Win2 session exit (USER.2), no parameters.
- ; These fixtures have no USER.7 export. A WM_ENDSESSION broadcast
- ; alone neither initiates shutdown nor unwinds Windows to DOS.
+ cmp wasNativeMajor,3
+ jb lsExitLegacy
+ ; Resolve USER.7 dynamically: no new import on Windows 1/2.
+ push ds
+ mov ax,offset lsUser
+ push ax
+ call GetModuleHandle
+ call WasWindowData
+ or ax,ax
+ jz lsExitMissing
+ push ax
+ xor ax,ax
+ push ax
+ mov ax,7
+ push ax
+ call GetProcAddress
+ call WasWindowData
+ mov word ptr wasLHS,ax
+ mov word ptr wasLHS+2,dx
+ or ax,dx
+ jz lsExitMissing
+ mov word ptr wasWaitInfo+6,34
+ call SaveWaitInfo
+ xor ax,ax
+ push ax
+ push ax
+ push ax
+ call dword ptr wasLHS
+ jmp lsExitReturned
+lsExitLegacy:
+ mov word ptr wasWaitInfo+6,35
+ call SaveWaitInfo
  call OldExitWindows
+ jmp lsExitReturned
+lsExitMissing:
+ mov word ptr wasWaitInfo+6,38
+ call SaveWaitInfo
+ jmp wasShutdownReturned
 ENDIF
+IFDEF WAS_WIN300
+lsExitModern:
+ mov word ptr wasWaitInfo+6,34
+ call SaveWaitInfo
+ xor ax,ax
+ push ax
+ push ax
+ push ax
+ call ExitWindows
+ENDIF
+lsExitReturned:
+ call WasWindowData
+ mov wasWaitInfo+4,ax
+ mov word ptr wasWaitInfo+6,36
+ call SaveWaitInfo
  ; A returning shutdown API is failure, even if the application exits.
  mov ah,3Ch
  xor cx,cx
@@ -3451,6 +3446,78 @@ wasDosTerminate:
 
 ; Closed diagnostic witness for Win1 GetModuleUsage. Never called by
 ; the normal WIN200/WIN300 path, and never changes SHELLWAIT result.
+; Derive conventional NE module name from the executable basename.
+; Preserve the original executable path and argument tail.
+LsModuleName proc near
+ push ax
+ push si
+ push di
+ lea si,wasExecPath
+ mov di,si
+lsFindBase:
+ lodsb
+ or al,al
+ jz lsCopyBase
+ cmp al,5Ch
+ je lsNewBase
+ cmp al,'/'
+ je lsNewBase
+ cmp al,':'
+ jne lsFindBase
+lsNewBase:
+ mov di,si
+ jmp lsFindBase
+lsCopyBase:
+ mov si,di
+ lea di,wasRHS
+lsCopyChar:
+ lodsb
+ or al,al
+ jz lsNameEnd
+ cmp al,'.'
+ je lsNameEnd
+ cmp al,'a'
+ jb lsStoreChar
+ cmp al,'z'
+ ja lsStoreChar
+ sub al,32
+lsStoreChar:
+ stosb
+ jmp lsCopyChar
+lsNameEnd:
+ xor al,al
+ stosb
+ pop di
+ pop si
+ pop ax
+ ret
+LsModuleName endp
+
+LsModuleUsage proc near
+ push ds
+ mov ax,offset wasRHS
+ push ax
+ call GetModuleHandle
+ push ax
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ pop ax
+ or ax,ax
+ jz lsUsageDone
+ push ax
+ call GetModuleUsage
+ push ax
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ pop ax
+lsUsageDone:
+ ret
+LsModuleUsage endp
+
 SaveWaitInfo proc near
  push ax
  push bx

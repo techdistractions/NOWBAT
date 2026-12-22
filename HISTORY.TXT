@@ -1,6 +1,16 @@
 NOWBAT - VERSION HISTORY
 ========================
 
+0.0.57
+------
+- Stabilized explicit SHOWICON modes using a common window lifecycle.
+- Track SHELLWAIT by module name and prelaunch reference count.
+- Defer USER message retrieval during SHELLWAIT; retain cooperative Yield.
+- Restore DS, ES and direction flag after loader/scheduler calls.
+- Select Windows shutdown API according to runtime Windows version.
+- Qualified nested loader and shutdown in Windows 1, 2, 3 real and standard modes, both icon settings (Stability 07-12).
+- Known limitations: USER message retrieval during nested loading remains unsafe; headless visual cleanliness not fully qualified.
+
 0.0.56
 ------
 - Prevented destructive self-copy through equivalent DOS paths.

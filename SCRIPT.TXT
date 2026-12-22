@@ -111,8 +111,11 @@ Start a Windows NE application and continue immediately. Not DOS EXEC.
 
 COMMAND: SHELLWAIT
 SYNTAX: SHELLWAIT "program.exe" ["arguments"]
-Start a Windows NE application and wait for its module to unload. This
-is not a DOS child exit code. Saving/closing is the child's responsibility.
+Start a Windows NE application and wait for its module to unload. This is not a DOS child exit code. Saving/closing is the child's responsibility.
+0.0.57 tracks the module name and its prelaunch reference count.
+USER message retrieval is deferred during SHELLWAIT; cooperative Yield
+continues. There is no internal timeout. Use a separate witness for
+application success; avoid concurrent launches with the same module name.
 
 COMMAND: COPY
 SYNTAX: COPY "source" "destination"

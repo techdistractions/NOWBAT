@@ -47,7 +47,7 @@ def validate(target, data):
         raise ValueError(target + ': incorrect NE target/version')
     linked = iconbuild.code_size(data, target)
     if linked > LINKED_LIMIT[target] or allocation > DGROUP_LIMIT:
-        raise ValueError(target + ': executable/DGROUP size limit exceeded')
+        raise ValueError(f'{target}: linked={linked}/{LINKED_LIMIT[target]}, DGROUP={allocation}/{DGROUP_LIMIT}')
     print('%s: %d bytes, DGROUP %d bytes' % (target, len(data), allocation))
 
 

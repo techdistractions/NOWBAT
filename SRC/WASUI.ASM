@@ -36,7 +36,7 @@ extrn LoadIcon:far       ; USER.174
 extrn GetVersion:far     ; KERNEL.3 - native Windows major version
 extrn wasInst:word
 extrn wasStop:byte
-public UiOpen,UiClose,UiPump,wasIconWnd,uiFailStage,uiPumpAny
+public UiOpen,UiClose,UiPump,wasIconWnd,uiFailStage,uiPumpAny,UiHide
 
 .data
 ; Win16 WNDCLASS: style, FAR wndproc, cbClsExtra, cbWndExtra, hInstance,
@@ -57,10 +57,11 @@ uiWinMajor db 0         ; Win1: no system menu/About; Win2/3 retain both
 uiName db 'NOWBAT',0
 uiSwitchName db 'Switch To...',0
 uiAboutName db 'About...',0
-uiAboutMessage db 'NOWBAT - Windows Admin Script',13,10,'Version: 0.0.56',0
+uiAboutMessage db 'NOWBAT - Windows Admin Script',13,10,'Version: 0.0.57',0
 ; MSG: HWND,UINT,WPARAM,LPARAM,DWORD time,POINT(x,y), 18 bytes.
 ; UiClass is already registered before this union is used as message space.
-uiMsg EQU uiClass
+uiMsg db 18 dup(0)
+uiHidden db 0
 
 ; W082: contiguous zero-filled DGROUP storage, kept at the end of _DATA.
 ; All link response files place WASUI last. The host removes only this
@@ -126,7 +127,19 @@ WasZeroEnd LABEL BYTE
 .code
 ; UiOpen - register a tiny class and display the native iconic window.
 ; An embedded native file-tree icon is used, with a stock-icon fallback.
+UiHide proc near
+ mov uiHidden,1
+ call UiOpenCore
+ ret
+UiHide endp
+
 UiOpen proc near
+ mov uiHidden,0
+ call UiOpenCore
+ ret
+UiOpen endp
+
+UiOpenCore proc near
  push ax
  push bx
  push cx
@@ -136,7 +149,7 @@ UiOpen proc near
  push es
  cmp wasIconWnd,0
  je uiNeedWindow
- jmp uiOpenGood
+ jmp uiShow
 uiNeedWindow:
  mov uiFailStage,1        ; class setup / RegisterClass
  cmp uiClassRegistered,0
@@ -153,6 +166,12 @@ uiNeedWindow:
  inc ax
  push ax                 ; second: resource ID offset = 1
  call LoadIcon
+ push ax
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ pop ax
  or ax,ax
  jnz uiIconReady
  xor ax,ax
@@ -161,12 +180,24 @@ uiNeedWindow:
  mov ax,32512
  push ax                 ; IDI_APPLICATION offset
  call LoadIcon
+ push ax
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ pop ax
 uiIconReady:
  mov uiClassIcon,ax
  push ds
  mov ax,offset uiClass
  push ax
  call RegisterClass
+ push ax
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ pop ax
  or ax,ax
  jnz uiRegOK
  jmp uiOpenBad
@@ -193,10 +224,10 @@ uiAlreadyRegistered:
  push ds                  ; window title LPSTR segment
  mov ax,offset uiName
  push ax                  ; window title LPSTR offset
- mov ax,020C8h           ; WS_MINIMIZE|CAPTION|SYSMENU for Win2/3
+ mov ax,00C8h           ; CAPTION|SYSMENU (initially hidden) for Win2/3
  cmp uiWinMajor,1
  jne uiWindowStyleReady
- mov ax,020C0h           ; Win1: minimized caption ONLY, no system menu
+ mov ax,00C0h           ; Win1: caption ONLY (initially hidden), no system menu
 uiWindowStyleReady:
  push ax                  ; style high word of Win16 WS_* flags
  xor ax,ax
@@ -214,6 +245,12 @@ uiWindowStyleReady:
  push ax                  ; lpParam segment=NULL
  push ax                  ; lpParam offset=NULL
  call CreateWindow
+ push ax
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ pop ax
  or ax,ax
  jnz uiWindowOK
  jmp uiOpenBad
@@ -229,6 +266,12 @@ uiWindowOK:
  xor ax,ax
  push ax
  call GetSystemMenu
+ push ax
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ pop ax
  mov bx,ax
  or bx,bx
  jz uiShow
@@ -242,9 +285,19 @@ uiWindowOK:
  call UiChangeMenu
 uiShow:
  push wasIconWnd         ; first parameter: HWND
- mov ax,2                ; second: SW_SHOWMINIMIZED
+ xor ax,ax               ; SW_HIDE
+ cmp uiHidden,0
+ jne uiVisibilityReady
+ mov ax,2                ; SW_SHOWMINIMIZED
+uiVisibilityReady:
  push ax
  call ShowWindow
+ push ax
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ pop ax
 uiOpenGood:
  mov uiFailStage,0
  clc
@@ -261,7 +314,7 @@ uiOpenDone:
  pop bx
  pop ax
  ret
-UiOpen endp
+UiOpenCore endp
 
 ; ChangeMenu(HMENU,oldItem,LPSTR,newID,flags), USER.153 FAR PASCAL.
 ; Input: BX=system menu, AX=flags, CX=command ID, DX=string offset.
@@ -368,6 +421,12 @@ UiClose proc near
  jz uiCloseDone
  push ax
  call DestroyWindow
+ push ax
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ pop ax
 uiCloseDone:
  pop ax
  ret
@@ -380,6 +439,10 @@ UiWndProc proc far
  push bp
  mov bp,sp
  push ds
+ push es
+ push si
+ push di
+ push bx
  mov ax,@data
  mov ds,ax
  mov ax,[bp+12]          ; WM message; LPARAM starts at BP+6
@@ -430,6 +493,10 @@ uiDefProc:
  push word ptr [bp+6]    ; lParam low
  call DefWindowProc
 uiWndDone:
+ pop bx
+ pop di
+ pop si
+ pop es
  pop ds
  pop bp
  ret 10
