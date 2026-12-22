@@ -4,7 +4,7 @@ A lightweight Windows automation script runner for Windows 1.01, Windows 2.x and
 
 ## Downloads
 
-Download the prebuilt Windows executables and source packages from the [NOWBAT 0.0.57 release](https://github.com/techdistractions/NOWBAT/releases/tag/v0.0.57) once the release assets are published. The [tagged source](https://github.com/techdistractions/NOWBAT/tree/v0.0.57) is also available.
+Download the prebuilt Windows executables and source packages from the [NOWBAT 0.0.57 release](https://github.com/techdistractions/NOWBAT/releases/tag/v0.0.57). The [tagged source](https://github.com/techdistractions/NOWBAT/tree/v0.0.57) is also available.
 
 Version 0.0.57 improves nested application loading, visible and headless script execution, and Windows-version-aware shutdown. Nested-loader tests passed under Windows 1.01, 2.x and Windows 3.0 real and standard modes.
 
