@@ -5,7 +5,9 @@ SNAP syntax:
   SNAP "SCREEN.BMP" BPP=4
   SNAP "CROP.BMP",0,0,63,31,BPP=1
 
-SNAP selects FAST direct video memory by default. Omitted coordinates
+SNAP selects AUTO by default: direct video memory for recognised non-CGA
+layouts, GDI compatibility for CGA or unsupported layouts. MODE=FAST
+explicitly selects direct capture. MODE=COMPAT selects GDI. Omitted coordinates
 capture the whole desktop; omitted BPP selects desktop-native depth.
 FAST supports known 1-bpp and 4-bpp layouts and requires X and the
 capture width divisible by 8. Unsupported display modes return RESULT=2.
@@ -21,3 +23,6 @@ safe method for unknown video drivers and accurate RGB conversion.
 IMPORTANT: Hardware palette accuracy on FAST colour captures may vary,
 especially in 800x600 16-colour mode 6Ah under Windows 1. Use SNAPSAFE
 when accurate RGB conversion or an unfamiliar display driver is needed.
+
+SNAPSAFE is an emergency compatibility path. Full-screen per-pixel
+GDI capture can exceed 30 seconds on legacy Windows. Prefer SNAP AUTO.

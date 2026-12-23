@@ -1,0 +1,1 @@
+Stability 11: use actual NOWBAT LINK/WIN101.RSP syntax (FORMAT WINDOWS, OPTION WIN1, OPTION STACK=2048), named OMF external calls and ordinal imports rather than NBLINKNE placeholder calls. Only WIN1 and WIN2 direct probes by default. No production assembly changes. Native link and execution pending. Source reference: NOWBAT commit 8dbe5f959089a80e9ee134547ae05a061b0a9e78.

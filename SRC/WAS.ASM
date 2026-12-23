@@ -1,4 +1,4 @@
-; NOWBAT 0.0.57: compact Windows Automated Scripting runtime (8088 baseline).
+; NOWBAT 0.0.64: compact Windows Automated Scripting runtime (8088 baseline).
 ; Tiny 8086 Win16 interpreter; native evidence is required for runtime PASS.
 ; The executor is intentionally line-at-a-time. GOTO scans the script on disk.
 .8086
@@ -15,6 +15,7 @@ extrn UiOpen:near,UiClose:near,UiPump:near,UiHide:near
 extrn WasZeroStart:byte,WasZeroEnd:byte
 extrn uiFailStage:byte
 extrn uiPumpAny:byte
+extrn uiDesktopActive:byte,UiActivity:near
 extrn Yield:far
 ; Win3-only timer-backed WAIT. No additional imports in WIN101/WIN200.
 IFDEF WAS_WIN300
@@ -71,7 +72,7 @@ wasErrorCode   dw 0
 wasIo          dw 0FFFFh
 wasRect        dw 4 dup(0FFFFh)
 wasBpp         dw 0
-wasSnapMode    db 0     ; 0=COMPAT, 1=FAST (SNAP default), 2=AUTO
+wasSnapMode    db 0     ; 0=COMPAT, 1=FAST, 2=AUTO (SNAP default)
 wasInst        dw 0
 wasDefault     db 'WAS.WAS',0
 extrn wasScript:byte ; storage in final zero arena (WASUI.ASM)
@@ -96,6 +97,7 @@ extrn wasVarNames:byte ; 8 x 16
 extrn wasVarValues:byte ; 8 x 96
 wasVarCount    dw 0
 wasNumResult   db 12 dup(0) ; decimal WORD/DWORD output, shared by built-in vars
+wasIconClock dw 0
 wasClockResult db 16 dup(0) ; DATE YYYY-MM-DD or TIME HH:MM:SS (live DOS clock)
 wasSetTarget   db 16 dup(0)
 extrn wasSnapPath:byte ; storage in final zero arena (WASUI.ASM)
@@ -172,7 +174,7 @@ extrn wasRawTail:byte ; storage in final zero arena (WASUI.ASM)
 wasTraceH      dw 0FFFFh
 wasTracePath   db 'EARLY.LOG',0
 traceTask      db 'WAS_INITTASK',0
-traceBuild     db 'NOWBAT_BUILD=W094',0 ; resident startup identity for audit
+traceBuild     db 'NOWBAT_BUILD=W099',0 ; resident startup identity for audit
 traceApp       db 'WAS_INITAPP',0
 traceVersion   db 'WAS_VERSION=',0
 traceWinFlags  db 'WAS_WINFLAGS=',0
@@ -407,6 +409,21 @@ wasCmdZero:
  jmp wasCmdEnd
 
 wasDispatch:
+ ; Rate-limit desktop icon updates to 100 centiseconds. The existing
+ ; DOS clock wraps every minute; no Windows timer or message pump.
+ cmp uiDesktopActive,0
+ je wasDispatchIconDone
+ call WasClockCs
+ mov bx,ax
+ sub ax,wasIconClock
+ jnc wasIconElapsed
+ add ax,6000
+wasIconElapsed:
+ cmp ax,100
+ jb wasDispatchIconDone
+ mov wasIconClock,bx
+ call UiActivity
+wasDispatchIconDone:
  ; Assignment syntax is a full keyword: ShowIcon=YES/NO.
  ; Omitted means headless and adds no window to the Windows task list.
  lea si,wasCommand
@@ -582,6 +599,8 @@ wasDispatch:
 commandShowIconYes:
  call UiOpen
  jc wasIconError
+ call WasClockCs
+ mov wasIconClock,ax
  lea si,wasCommand    ; no extra static trace string / DGROUP
  call TraceLine
  mov wasResult,0
@@ -2486,8 +2505,10 @@ IFDEF WAS_WIN300
 wasWaitYield:
 ENDIF
  call Yield              ; Win1/Win2 and Win3 SetTimer failure fallback
+ call WasWindowData      ; restore DGROUP and direction after scheduler handoff
 wasWaitPump:
  call UiPump             ; drain optional system menu and timer messages
+ call WasWindowData
  cmp wasStop,0
  jne wasWaitStopped
 IFNDEF WAS_WIN300
@@ -3168,7 +3189,7 @@ commandSnap:
  mov word ptr wasRect+4,0FFFFh
  mov word ptr wasRect+6,0FFFFh
  mov wasBpp,0
- mov wasSnapMode,1       ; SNAP defaults to strict FAST (no silent GDI fallback)
+ mov wasSnapMode,2       ; SNAP defaults to AUTO (CGA/unknown use COMPAT)
 wasSnapOption:
  mov si,wasNextSI
  call TrimSI

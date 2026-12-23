@@ -1,3 +1,44 @@
+0.0.64 - Full desktop SNAP qualification
+  Retain 0.0.63 capture implementation; test full-screen AUTO and SAFE
+  at 1 and 4 bpp in separate native sessions at 3000 cycles.
+  0.0.63 crop regression: 15/15 structural and execution checks passed.
+  Full-screen AUTO: 6/6 passed on Win1 SVGA, Win2 VGA, Win3 CGA.
+  SNAPSAFE: Win3 CGA 2/2 passed; Win1/2 full-screen exceeded 30s.
+  Accepted emergency fallback performance limitation; not a release blocker.
+  Windows 3 protected-mode capture not requalified.
+
+0.0.63 - SNAP capture repair candidate
+  Correct direct monochrome DGROUP offset before video segment switch.
+  Restore data context after capture API calls; preserve DOS write counts.
+  SNAP defaults to AUTO, using COMPAT on CGA and unsupported layouts.
+  Explicit FAST and SNAPSAFE remain available. Native qualification pending.
+
+0.0.62 audit isolation (no binary changes)
+- Remove SNAP from icon-only audit; use AVI for visual evidence. Keep one log open to preserve all checkpoints. Native rerun pending.
+
+0.0.62 (experimental)
+- Restore DGROUP after WAIT scheduler handoff and desktop GDI calls.
+- AUDIT wrapper, 240 cycles, 30-second watchdog, bounded icon regression with durable wait checkpoints. Native qualification pending.
+
+0.0.61 (experimental)
+- Win3 desktop icon uses lower-right screen coordinates, 4px margin.
+- Legacy Win1/2 native icon placement unchanged; regression pending.
+
+0.0.60 (experimental, not released)
+- Win3 windowless icon alternates eyes at executable command boundaries, at most once per second.
+- WIN101 monochrome resource blinks white/black; WIN300 resource blinks white/red.
+- No timer, window, wait-loop repaint or persistent DC. Native qualification pending.
+
+0.0.59 (experimental, not released)
+- Win3 SHOWICON=YES draws the native icon once via GetDC(NULL)/DrawIcon/ReleaseDC.
+- Both explicit Win3 icon modes are windowless; Win1/2 retain legacy behavior.
+- No repaint or erasure; native qualification pending.
+
+0.0.58 (experimental, not released)
+- Win3 SHOWICON=YES uses a non-activating system STATIC icon popup.
+- Win1/2 and initially hidden windows retain legacy behavior.
+- Script execution and shutdown unchanged; native qualification pending.
+
 NOWBAT - VERSION HISTORY
 ========================
 

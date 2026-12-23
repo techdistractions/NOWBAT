@@ -94,13 +94,18 @@ def payloads(target):
         # it Win2 can decode the first words as dimensions and paint only
         # a clipped fragment of the minimized icon.
         old = struct.pack('<H',1) + struct.pack('<6H',0,0,32,32,4,0) + and_top + pack_xor1(pix)
-        return [(3,1,old)]
+        blink = [[0 if c == 15 else c for c in row] for row in pix]
+        alt = struct.pack('<H',1) + struct.pack('<6H',0,0,32,32,4,0) + and_top + pack_xor1(blink)
+        return [(3,1,old),(3,2,alt)]
     if target=='WIN300':
         dib=struct.pack('<IiiHHIIiiII',40,32,64,1,4,0,640,0,0,16,0)
         pal=b''.join(bytes((b,g,r,0)) for r,g,b in EGA)
         image=dib+pal+pack_xor4(pix)+pack_and(pix,reverse=True)
         group=struct.pack('<HHH',0,1,1)+struct.pack('<BBBBHHIH',32,32,16,0,1,4,len(image),2)
-        return [(3,2,image),(14,1,group)]
+        blink = [[9 if c == 15 else c for c in row] for row in pix]
+        alt = dib+pal+pack_xor4(blink)+pack_and(blink,reverse=True)
+        altgroup=struct.pack('<HHH',0,1,1)+struct.pack('<BBBBHHIH',32,32,16,0,1,4,len(alt),3)
+        return [(3,2,image),(3,3,alt),(14,1,group),(14,2,altgroup)]
     raise ValueError('unknown target')
 
 def create_ico(target):

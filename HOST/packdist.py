@@ -34,6 +34,7 @@ SOURCE_FILES = USER_FILES + (
     'SRC/WAS.ASM', 'SRC/WASFS.ASM', 'SRC/WASSNAP.ASM',
     'SRC/WASTAR.ASM', 'SRC/WASUI.ASM',
     'HOST/iconbuild.py', 'HOST/necompact.py', 'HOST/packdist.py',
+    'AUDIT.BAT', 'HOST/iconaudit.py',
 )
 
 

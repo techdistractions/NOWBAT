@@ -32,10 +32,15 @@ extrn DefWindowProc:far  ; USER.107
 extrn PeekMessage:far    ; USER.109
 extrn DispatchMessage:far; USER.114
 extrn MessageBox:far     ; USER.1
+extrn GetDC:far          ; USER.66
+extrn ReleaseDC:far      ; USER.68
+extrn GetDeviceCaps:far  ; GDI.80
+extrn DrawIcon:far       ; USER.84
 extrn LoadIcon:far       ; USER.174
 extrn GetVersion:far     ; KERNEL.3 - native Windows major version
 extrn wasInst:word
 extrn wasStop:byte
+public UiActivity,uiDesktopActive
 public UiOpen,UiClose,UiPump,wasIconWnd,uiFailStage,uiPumpAny,UiHide
 
 .data
@@ -57,11 +62,13 @@ uiWinMajor db 0         ; Win1: no system menu/About; Win2/3 retain both
 uiName db 'NOWBAT',0
 uiSwitchName db 'Switch To...',0
 uiAboutName db 'About...',0
-uiAboutMessage db 'NOWBAT - Windows Admin Script',13,10,'Version: 0.0.57',0
+uiAboutMessage db 'NOWBAT - Windows Admin Script',13,10,'Version: 0.0.64',0
 ; MSG: HWND,UINT,WPARAM,LPARAM,DWORD time,POINT(x,y), 18 bytes.
 ; UiClass is already registered before this union is used as message space.
 uiMsg db 18 dup(0)
 uiHidden db 0
+uiDesktopActive db 0
+uiEyePhase db 0
 
 ; W082: contiguous zero-filled DGROUP storage, kept at the end of _DATA.
 ; All link response files place WASUI last. The host removes only this
@@ -129,6 +136,7 @@ WasZeroEnd LABEL BYTE
 ; An embedded native file-tree icon is used, with a stock-icon fallback.
 UiHide proc near
  mov uiHidden,1
+ mov uiDesktopActive,0
  call UiOpenCore
  ret
 UiHide endp
@@ -151,6 +159,27 @@ UiOpenCore proc near
  je uiNeedWindow
  jmp uiShow
 uiNeedWindow:
+ ; Win3 experiment: never create a window for either explicit icon mode.
+ call GetVersion
+ mov bx,ax
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ cmp bl,3
+ jne uiLegacyWindow
+ cmp uiHidden,0
+ jne uiDesktopDone
+ mov uiEyePhase,0
+ call UiDrawDesktop
+ jc uiDesktopInitialFail
+ mov uiDesktopActive,1
+ jmp uiDesktopDone
+uiDesktopInitialFail:
+ jmp uiOpenBad
+uiDesktopDone:
+ jmp uiOpenGood
+uiLegacyWindow:
  mov uiFailStage,1        ; class setup / RegisterClass
  cmp uiClassRegistered,0
  jne uiAlreadyRegistered
@@ -316,6 +345,139 @@ uiOpenDone:
  ret
 UiOpenCore endp
 
+ ; One-shot desktop marker. No HWND, no retained DC, no callback.
+ ; LoadIcon returns a shared resource; do not destroy it.
+UiDrawDesktop proc near
+ mov uiFailStage,7
+ push wasInst
+ xor ax,ax
+ push ax
+ inc ax
+ cmp uiEyePhase,0
+ je uiDesktopResource
+ inc ax
+uiDesktopResource:
+ push ax
+ call LoadIcon
+ push ax
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ pop ax
+ or ax,ax
+ jz uiDesktopFail
+ push ax                 ; save HICON across GetDC
+ xor ax,ax
+ push ax                 ; HWND=NULL
+ call GetDC
+ push ax
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ pop ax
+ pop dx                  ; HICON
+ or ax,ax
+ jz uiDesktopFail
+ ; Preserve HICON and HDC across both capability queries.
+ push dx
+ push ax
+ push ax
+ mov cx,8                ; HORZRES
+ push cx
+ call GetDeviceCaps
+ push ax
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ pop ax
+ pop bx                  ; HDC
+ sub ax,36               ; 32px icon + 4px margin
+ jnc uiDesktopXOK
+ xor ax,ax
+uiDesktopXOK:
+ pop dx                  ; HICON
+ push dx
+ push ax                 ; x
+ push bx                 ; retained HDC
+ push bx
+ mov ax,10               ; VERTRES
+ push ax
+ call GetDeviceCaps
+ push ax
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ pop ax
+ pop bx
+ sub ax,36
+ jnc uiDesktopYOK
+ xor ax,ax
+uiDesktopYOK:
+ pop cx                  ; x
+ pop dx                  ; HICON
+ push bx                 ; retained HDC
+ push bx                 ; HDC
+ push cx                 ; x
+ push ax                 ; y
+ push dx                 ; HICON
+ call DrawIcon
+ pop bx                  ; retained HDC
+ push ax                 ; retain DrawIcon result
+ xor ax,ax
+ push ax                 ; HWND=NULL
+ push bx                 ; HDC
+ call ReleaseDC
+ pop dx                  ; DrawIcon result
+ push ax                 ; ReleaseDC result
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ pop ax
+ or ax,ax
+ jz uiDesktopFail
+ or dx,dx
+ jz uiDesktopFail
+ clc
+ ret
+uiDesktopFail:
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ stc
+ ret
+UiDrawDesktop endp
+
+; Called only at an interpreter command boundary, never from a callback.
+; A failed cosmetic refresh does not abort the script.
+UiActivity proc near
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ xor uiEyePhase,1
+ call UiDrawDesktop
+ jnc uiActivityDone
+ xor uiEyePhase,1
+uiActivityDone:
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ ret
+UiActivity endp
+
 ; ChangeMenu(HMENU,oldItem,LPSTR,newID,flags), USER.153 FAR PASCAL.
 ; Input: BX=system menu, AX=flags, CX=command ID, DX=string offset.
 ; Preserve working registers and pass left-to-right in declaration order.
@@ -414,6 +576,7 @@ UiPump endp
 
 ; UiClose - destroy the window before script termination or session exit.
 UiClose proc near
+ mov uiDesktopActive,0
  push ax
  xor ax,ax
  xchg ax,wasIconWnd       ; atomically detach old HWND, leave zero in state

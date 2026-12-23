@@ -68,3 +68,8 @@ before TARCREATE. A ninth new variable returns RESULT=1, ERRORCODE=8;
 successful SET preserves the previous status. Script reads are buffered.
 EARLY.LOG is a startup/exit trace recreated when writable; reserve that
 filename in the initial working directory. See SCRIPT.TXT for details.
+
+
+0.0.64: automatic SNAP selection and capture context repairs; Windows 3
+windowless lower-right activity icon. SNAPSAFE remains a slow emergency
+fallback. Native audit uses the existing NOWN16 fixture tree (AUDIT.BAT).

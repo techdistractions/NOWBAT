@@ -1,5 +1,5 @@
 ; NOWBAT SNAP: full desktop and native BPP unless options override.
-; SNAP defaults to FAST; SNAPSAFE uses the original GDI compatibility path.
+; SNAP defaults to AUTO; SNAPSAFE uses the GDI compatibility path.
 ; Inclusive rectangle X,Y,X1,Y1; optional BPP 1/4/8/24, 0=desktop depth.
 ; Direct mode requires recognised hardware; other drivers use COMPAT.
 .8086
@@ -69,12 +69,14 @@ SnapDo proc near
  push si
  push di
  push es
+ cld
  mov snapMethod,0
  mov snapDirect,0
  mov snapVideoMode,0FFh
  xor ax,ax
  push ax
  call GetDC
+ call SnapRestoreData
  or ax,ax
  jz snapFail
  mov snapHdc,ax
@@ -83,11 +85,13 @@ SnapDo proc near
  mov ax,8
  push ax
  call GetDeviceCaps
+ call SnapRestoreData
  mov snapW,ax
  push snapHdc
  mov ax,10
  push ax
  call GetDeviceCaps
+ call SnapRestoreData
  mov snapH,ax
  mov snapScreenH,ax
  mov ax,snapW
@@ -97,11 +101,13 @@ SnapDo proc near
  mov ax,12
  push ax
  call GetDeviceCaps
+ call SnapRestoreData
  mov snapDefault,ax
  push snapHdc
  mov ax,14
  push ax
  call GetDeviceCaps
+ call SnapRestoreData
  mul snapDefault
  ; BMP BI_RGB allows 1,4,8,24, not planar or 2-bpp output.
  cmp ax,1
@@ -261,6 +267,7 @@ snapCreateFile:
  xor cx,cx
  mov dx,offset wasInput
  call Dos3Call
+ call SnapRestoreData
  jc snapCleanupFail
  mov snapFile,ax
  mov bx,ax
@@ -268,6 +275,7 @@ snapCreateFile:
  mov cx,54
  mov dx,offset snapBF
  call Dos3Call
+ call SnapRestoreData
  jc snapCloseFail
  cmp ax,54
  jne snapCloseFail
@@ -278,7 +286,10 @@ snapCreateFile:
  mov bx,snapFile
  mov ah,40h
  mov dx,offset snapRow
+ push cx
  call Dos3Call
+ call SnapRestoreData
+ pop cx
  jc snapCloseFail
  cmp ax,cx
  jne snapCloseFail
@@ -325,12 +336,16 @@ snapDirectFlush:
  mov ah,40h
  mov cx,snapBufUsed
  mov dx,offset snapRow
+ push cx
  call Dos3Call
+ call SnapRestoreData
+ pop cx
  jc snapCloseFail
  cmp ax,cx
  jne snapCloseFail
  mov snapBufUsed,0
  call Yield
+ call SnapRestoreData
 snapDirectNext:
  mov ax,snapY
  cmp ax,snapY0
@@ -346,6 +361,12 @@ snapPixelLoop:
  push snapX
  push snapY
  call GetPixel
+ call SnapRestoreData
+ cmp ax,0FFFFh
+ jne snapPixelValid
+ cmp dx,0FFFFh
+ je snapCloseFail
+snapPixelValid:
  mov snapPixelLo,ax
  mov snapPixelHi,dx
  mov ax,snapBpp
@@ -414,11 +435,15 @@ snapWriteRow:
  mov ah,40h
  mov cx,snapStride
  mov dx,offset snapRow
+ push cx
  call Dos3Call
+ call SnapRestoreData
+ pop cx
  jc snapCloseFail
  cmp ax,cx
  jne snapCloseFail
  call Yield
+ call SnapRestoreData
  mov ax,snapY
  cmp ax,snapY0
  je snapSuccess
@@ -428,6 +453,7 @@ snapSuccess:
  mov bx,snapFile
  mov ah,3Eh
  call Dos3Call
+ call SnapRestoreData
  mov snapFile,0FFFFh
  xor ax,ax
  mov wasResult,ax
@@ -437,6 +463,7 @@ snapCloseFail:
  mov bx,snapFile
  mov ah,3Eh
  call Dos3Call
+ call SnapRestoreData
  mov snapFile,0FFFFh
  jmp snapCleanupFail
 snapFastUnsupported:
@@ -453,6 +480,7 @@ snapCleanup:
  push ax
  push snapHdc
  call ReleaseDC
+ call SnapRestoreData
  popf
  jmp snapDone
 snapFail:
@@ -468,6 +496,18 @@ snapDone:
  pop ax
  ret
 SnapDo endp
+
+; Preserve API results (including DX:AX and carry) while re-establishing
+; the capture data context after USER/GDI, DOS and scheduler calls.
+SnapRestoreData proc near
+ push ax
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
+ pop ax
+ ret
+SnapRestoreData endp
 
 
 ; FAST hardware probe. Runs only on explicit MODE=FAST/AUTO.
@@ -512,6 +552,7 @@ snapProbeDepthOK:
  mov ah,0Fh
  int 10h
  pop ds
+ cld
  and al,7Fh
  mov snapVideoMode,al
  cmp al,06h
@@ -536,6 +577,8 @@ snapProbeDepthOK:
  je snapProbeSvga800
  jmp snapProbeFail
 snapProbeCga:
+ cmp wasSnapMode,2
+ je snapProbeFail
  cmp snapScreenW,640
  jne snapProbeFail
  cmp snapScreenH,200
@@ -700,10 +743,10 @@ snapRowMonoCopy:
  push ds
  mov ax,ds
  mov es,ax
- mov ds,bx
  lea di,snapRow
  add di,snapBufUsed
  mov cx,snapCopyN
+ mov ds,bx
  cld
  rep movsb
  pop ds
@@ -940,6 +983,7 @@ SnapVgaPalette proc near
  int 10h
  pop es
  pop ds
+ cld
  cmp al,1Ah
  jne snapVgaPalDone
 snapVgaPalReady:

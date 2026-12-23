@@ -171,11 +171,11 @@ SYNTAX: SNAP "file.bmp" [BPP=n]
 SYNTAX: SNAP "file.bmp",x,y,x1,y1[,BPP=n]
 Without coordinates it captures the full desktop;
 without BPP it detects the current Windows display depth.
-The default engine is FAST, using direct video memory for supported
-1/4-bpp graphics modes. Unsupported modes/regions return RESULT=2 rather
-than quietly running a multi-minute GDI capture. FAST region captures
-require X and width to be multiples of eight pixels.
-Use SNAPSAFE for graphics drivers and modes unsupported by FAST.
+The default engine is AUTO: supported non-CGA direct layouts use FAST;
+CGA and unsupported layouts use the GDI compatibility engine. MODE=FAST
+explicitly requests direct capture and returns RESULT=2 for unsupported
+modes/regions. MODE=COMPAT explicitly selects GDI. FAST region captures
+require X and width to be multiples of eight pixels. GDI may be slow.
 
 COMMAND: SNAPSAFE
 SYNTAX: SNAPSAFE "file.bmp" [BPP=n]
@@ -333,3 +333,17 @@ EARLY.LOG is an automatic diagnostic startup/exit trace in the initial
 working directory. It is recreated on each run when writable; do not use
 that reserved filename for your script or other data. It is separate from
 WAS.LOG and LOGFILE output. Failure to open EARLY.LOG is nonfatal.
+
+Experimental 0.0.59: on Windows 3, SHOWICON=YES draws the icon once at
+(0,0) directly on the screen. No window is created or retained. SHOWICON=NO
+creates no window and does not erase previously drawn pixels. Repainting
+or overlapping windows may erase the marker. Win1/2 retain legacy behavior.
+
+0.0.60: Win3 SHOWICON=YES refreshes the desktop marker at executable
+command boundaries, no more than once per second. No refresh while a
+command blocks. SHOWICON=NO stops refreshes; existing pixels are not erased.
+
+0.0.61: Win3 desktop marker defaults to lower right (screen dimensions
+minus 36 pixels). Win1/2 retain native minimized icon placement.
+
+0.0.62: WAIT restores the interpreter data context after yielding. Icon audit uses MAKE then AUDIT.

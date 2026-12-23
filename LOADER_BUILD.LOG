@@ -1,0 +1,60 @@
+NOWBAT 0.0.56 - public build and packaging
+Building NOWBAT for Windows 1/2 and Windows 3 real mode...
+JWasm v2.11, Oct 20 2013, Masm-compatible assembler.
+Portions Copyright (c) 1992-2002 Sybase, Inc. All Rights Reserved.
+Source code is available under the Sybase Open Watcom Public License.
+
+SRC\WAS.ASM: 4815 lines, 5 passes, 0 ms, 0 warnings, 0 errors
+JWasm v2.11, Oct 20 2013, Masm-compatible assembler.
+Portions Copyright (c) 1992-2002 Sybase, Inc. All Rights Reserved.
+Source code is available under the Sybase Open Watcom Public License.
+
+SRC\WAS.ASM: 4815 lines, 5 passes, 0 ms, 0 warnings, 0 errors
+JWasm v2.11, Oct 20 2013, Masm-compatible assembler.
+Portions Copyright (c) 1992-2002 Sybase, Inc. All Rights Reserved.
+Source code is available under the Sybase Open Watcom Public License.
+
+SRC\WASTAR.ASM: 623 lines, 2 passes, 0 ms, 0 warnings, 0 errors
+JWasm v2.11, Oct 20 2013, Masm-compatible assembler.
+Portions Copyright (c) 1992-2002 Sybase, Inc. All Rights Reserved.
+Source code is available under the Sybase Open Watcom Public License.
+
+SRC\WASFS.ASM: 745 lines, 2 passes, 0 ms, 0 warnings, 0 errors
+JWasm v2.11, Oct 20 2013, Masm-compatible assembler.
+Portions Copyright (c) 1992-2002 Sybase, Inc. All Rights Reserved.
+Source code is available under the Sybase Open Watcom Public License.
+
+SRC\WASUI.ASM: 504 lines, 2 passes, 0 ms, 0 warnings, 0 errors
+JWasm v2.11, Oct 20 2013, Masm-compatible assembler.
+Portions Copyright (c) 1992-2002 Sybase, Inc. All Rights Reserved.
+Source code is available under the Sybase Open Watcom Public License.
+
+SRC\WASSNAP.ASM: 1266 lines, 3 passes, 0 ms, 0 warnings, 0 errors
+JWasm v2.11, Oct 20 2013, Masm-compatible assembler.
+Portions Copyright (c) 1992-2002 Sybase, Inc. All Rights Reserved.
+Source code is available under the Sybase Open Watcom Public License.
+
+SRC\WASSNAP.ASM: 1266 lines, 3 passes, 16 ms, 0 warnings, 0 errors
+JWlink Version 2.0
+Portions Copyright (c) 1985-2002 Sybase, Inc. All Rights Reserved.
+Source code is available under the Sybase Open Watcom Public License.
+loading object files
+creating a Windows executable
+JWlink Version 2.0
+Portions Copyright (c) 1985-2002 Sybase, Inc. All Rights Reserved.
+Source code is available under the Sybase Open Watcom Public License.
+loading object files
+creating a Windows executable
+NECOMPACT NOWBAT.EXE: 29138 -> 19188 bytes; 9950 zero bytes omitted, DGROUP minalloc preserved
+NECOMPACT NOWBAT.EXE: 28380 -> 18430 bytes; 9950 zero bytes omitted, DGROUP minalloc preserved
+ICON WIN101 bat: +316 bytes, NE segments unchanged, resources verified
+ICON WIN300 bat: +808 bytes, NE segments unchanged, resources verified
+WIN101: 19504 bytes, DGROUP 11696 bytes
+WIN300: 19238 bytes, DGROUP 11696 bytes
+PACK PASS: C:\dev\NOWN16-BAT\NOWBAT\DIST\NOWBAT_SOURCE_0.0.56.ZIP (25 files, 75265 bytes)
+SHA256: f378c85768611f04c515c650f8f2c334bb74be8b99038ad0b606e8473ecce8e8
+PACK PASS: C:\dev\NOWN16-BAT\NOWBAT\DIST\NOWBAT_BINARIES_0.0.56.ZIP (10 files, 35354 bytes)
+SHA256: cd1e49a1e76547dd051a926eb5cd0a92e37aa38a9813f39d2b642b7d8520f39d
+
+MAKE PASS: DIST\NOWBAT_SOURCE_0.0.56.ZIP and DIST\NOWBAT_BINARIES_0.0.56.ZIP
+Executables: DIST\WIN101\NOWBAT.EXE and DIST\WIN300\NOWBAT.EXE
