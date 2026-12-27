@@ -59,6 +59,8 @@ extrn snapBF:byte ; storage in final zero arena (WASUI.ASM)
 extrn snapRow:byte ; COMPAT row or FAST batch, never a framebuffer
 extrn snapPlaneBuf:byte ; four 100-byte planar slots; 640/800 widths
 snapDefault  dw 0
+snapMonoFns dw 4 dup(0)
+snapTruth db 0
 
 .code
 SnapDo proc near
@@ -260,7 +262,22 @@ snapUseDirect:
  cmp snapDirect,3
  jne snapCreateFile
  cmp snapBpp,4
+ je snapColorPalette
+ cmp snapBpp,1
  jne snapCreateFile
+ cmp snapGCPlanes,4
+ jne snapCreateFile
+ ; Read palette once, then restore monochrome BMP palette.
+ mov snapBpp,4
+ mov snapPaletteN,16
+ call BuildPalette
+ call SnapVgaPalette
+ call SnapMonoTable
+ mov snapBpp,1
+ mov snapPaletteN,2
+ call BuildPalette
+ jmp snapCreateFile
+snapColorPalette:
  call SnapVgaPalette      ; read active VGA palette before capturing rows
 snapCreateFile:
  mov ah,3Ch
@@ -758,6 +775,11 @@ snapRowEga:
  call SnapDirectRow4
  jmp snapRowReturn
 snapRowEgaMono:
+ cmp snapGCPlanes,4
+ jne snapRowEgaSingle
+ call SnapDirectRow4
+ jmp snapRowReturn
+snapRowEgaSingle:
  ; EGA/VGA mode 0Dh..12h: planar 1/4-plane memory at A000:0000.
  ; Read-map register 04h selects each plane. Preserve caller's mode 05h
  ; as its read-mode bit may be 1 (colour compare) before our access.
@@ -896,6 +918,11 @@ snap4ReadByte:
  dec dx
  mov al,snapGCIndex
  out dx,al
+ cmp snapBpp,1
+ jne snap4Expand
+ call SnapPackMono
+ jmp snap4Done
+snap4Expand:
  ; Expand each group of eight 4-bit indexed pixels into four BMP bytes.
  xor bx,bx
  mov di,offset snapRow
@@ -941,6 +968,7 @@ snap4NextPixel:
  inc bx
  cmp bx,snapCopyN
  jb snap4Group
+snap4Done:
  clc
  pop bp
  pop es
@@ -952,6 +980,165 @@ snap4NextPixel:
  pop ax
  ret
 SnapDirectRow4 endp
+
+; Build four two-input truth functions once per capture.
+SnapMonoTable proc near
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ xor bx,bx
+ mov si,offset snapRow
+ mov di,offset snapMonoFns
+ mov snapTruth,0
+snapTableLoop:
+ xor ax,ax
+ mov al,[si+1]
+ shl ax,1
+ xor dx,dx
+ mov dl,[si+2]
+ add ax,dx
+ mov dl,[si]
+ add ax,dx
+ cmp ax,512
+ jb snapTableDark
+ or snapTruth,8
+snapTableDark:
+ add si,4
+ inc bx
+ test bl,3
+ jz snapTableSave
+ shr snapTruth,1
+ jmp snapTableNext
+snapTableSave:
+ push bx
+ xor bx,bx
+ mov bl,snapTruth
+ shl bx,1
+ mov ax,cs:snapFnTable[bx]
+ mov [di],ax
+ add di,2
+ mov snapTruth,0
+ pop bx
+snapTableNext:
+ cmp bx,16
+ jb snapTableLoop
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ ret
+SnapMonoTable endp
+
+; Shannon decomposition: evaluate four low-plane functions, then
+; select by planes 2 and 3 using XOR/AND/XOR multiplexers.
+SnapPackMono proc near
+ xor bx,bx
+ mov di,offset snapRow
+ add di,snapBufUsed
+snapPackGroup:
+ mov cl,snapPlaneBuf[bx]
+ mov ch,snapPlaneBuf[bx+100]
+ call word ptr snapMonoFns[0]
+ mov dl,al
+ call word ptr snapMonoFns[2]
+ xor al,dl
+ and al,snapPlaneBuf[bx+200]
+ xor al,dl
+ mov dh,al
+ call word ptr snapMonoFns[4]
+ mov dl,al
+ call word ptr snapMonoFns[6]
+ xor al,dl
+ and al,snapPlaneBuf[bx+200]
+ xor al,dl
+ xor al,dh
+ and al,snapPlaneBuf[bx+300]
+ xor al,dh
+ mov [di],al
+ inc di
+ inc bx
+ cmp bx,snapCopyN
+ jb snapPackGroup
+ ret
+SnapPackMono endp
+
+snapFnTable dw offset snapFn0, offset snapFn1, offset snapFn2, offset snapFn3, offset snapFn4, offset snapFn5, offset snapFn6, offset snapFn7, offset snapFn8, offset snapFn9, offset snapFn10, offset snapFn11, offset snapFn12, offset snapFn13, offset snapFn14, offset snapFn15
+; CL=P0, CH=P1. Only AL is modified.
+snapFn0:
+ xor al,al
+ ret
+snapFn1:
+ mov al,cl
+ or al,ch
+ not al
+ ret
+snapFn2:
+ mov al,ch
+ not al
+ and al,cl
+ ret
+snapFn3:
+ mov al,ch
+ not al
+ ret
+snapFn4:
+ mov al,cl
+ not al
+ and al,ch
+ ret
+snapFn5:
+ mov al,cl
+ not al
+ ret
+snapFn6:
+ mov al,cl
+ xor al,ch
+ ret
+snapFn7:
+ mov al,cl
+ and al,ch
+ not al
+ ret
+snapFn8:
+ mov al,cl
+ and al,ch
+ ret
+snapFn9:
+ mov al,cl
+ xor al,ch
+ not al
+ ret
+snapFn10:
+ mov al,cl
+ ret
+snapFn11:
+ mov al,ch
+ not al
+ or al,cl
+ ret
+snapFn12:
+ mov al,ch
+ ret
+snapFn13:
+ mov al,cl
+ not al
+ or al,ch
+ ret
+snapFn14:
+ mov al,cl
+ or al,ch
+ ret
+snapFn15:
+ mov al,0FFh
+ ret
+
+
+
 
 ; In native 4-bpp VGA modes, the four video planes encode logical
 ; attribute indices, NOT fixed RGB colours. The VGA attribute controller

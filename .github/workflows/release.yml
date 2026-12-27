@@ -1,0 +1,56 @@
+name: Publish NOWBAT release
+on:
+  push:
+    branches: [main]
+    paths: [VERSION.TXT]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify binaries and package source
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib, subprocess, zipfile
+          root=pathlib.Path('.')
+          version=(root/'VERSION.TXT').read_text().strip()
+          assert version=='0.0.67', version
+          checks={'NOWBAT1.EXE':'40616a042ae85423f3556795efc62e6f299e315571dab4d33f96d3df72ee265a',
+                  'NOWBAT3.EXE':'6fe25ae592b74afeb69e65c7dc9f6c69bd940be48a9681706ff7b186f9d8a4fe',
+                  'RELEASES/NOWBAT_BINARIES_0.0.67.ZIP':'af11f66fb5ede851673b17e902364b5118065aaf84ce335c997ff4ffc3644cff'}
+          for name, expected in checks.items():
+              actual=hashlib.sha256((root/name).read_bytes()).hexdigest()
+              assert actual==expected, name+': bad checksum '+actual
+          with zipfile.ZipFile('RELEASES/NOWBAT_BINARIES_0.0.67.ZIP') as z:
+              assert z.testzip() is None
+              assert {'NOWBAT1.EXE','NOWBAT3.EXE','README.TXT','SCRIPT.TXT','LICENSE'} <= set(z.namelist())
+          names=subprocess.check_output(['git','ls-files','-z']).split(b'\0')
+          with zipfile.ZipFile('NOWBAT_SOURCE_0.0.67.ZIP','w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+              for name in sorted(n.decode() for n in names if n):
+                  if name.endswith('.EXE') or name.startswith(('RELEASES/','.github/')):
+                      continue
+                  z.write(name,name)
+          print('Verified and packaged NOWBAT 0.0.67.')
+          PY
+      - name: Create tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if gh release view v0.0.67 >/dev/null 2>&1; then
+            echo 'Release already exists; nothing to do.'
+            exit 0
+          fi
+          if ! git rev-parse --verify refs/tags/v0.0.67 >/dev/null 2>&1; then
+            git config user.name github-actions[bot]
+            git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+            git tag -a v0.0.67 -m 'NOWBAT 0.0.67'
+            git push origin v0.0.67
+          fi
+          gh release create v0.0.67 RELEASES/NOWBAT_BINARIES_0.0.67.ZIP NOWBAT_SOURCE_0.0.67.ZIP --title 'NOWBAT 0.0.67' --notes-file DOCS/RELEASE_0.0.67.md

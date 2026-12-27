@@ -107,7 +107,7 @@ Example:
 
 COMMAND: SHELL
 SYNTAX: SHELL "program.exe" ["arguments"]
-Start a Windows NE application and continue immediately. Not DOS EXEC.
+Start a Windows NE application and continue immediately. The real-mode runner uses DOS EXEC internally; DOS child programs are not qualified.
 
 COMMAND: SHELLWAIT
 SYNTAX: SHELLWAIT "program.exe" ["arguments"]
@@ -170,7 +170,7 @@ COMMAND: SNAP
 SYNTAX: SNAP "file.bmp" [BPP=n]
 SYNTAX: SNAP "file.bmp",x,y,x1,y1[,BPP=n]
 Without coordinates it captures the full desktop;
-without BPP it detects the current Windows display depth.
+without BPP it defaults to packed 1bpp monochrome.
 The default engine is AUTO: supported non-CGA direct layouts use FAST;
 CGA and unsupported layouts use the GDI compatibility engine. MODE=FAST
 explicitly requests direct capture and returns RESULT=2 for unsupported

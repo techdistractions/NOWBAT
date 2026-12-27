@@ -9,3 +9,6 @@ TOOLS/
 *.pyc
 __pycache__/
 MAKE.LOCAL.BAT
+
+_LOCAL/
+OUTPUT.ZIP

@@ -212,11 +212,12 @@ def check_icons(data,target):
             raise ValueError('incorrect icon pixels/group resource')
     return True
 
-def expected_overhead(target,base_length):
+def expected_overhead(target,base_length,shift=None,old_len=None):
     # Resource header growth plus padding and payload lengths. The raw base
     # executable may not be aligned (linkers append relocation tail records).
-    shift=4 if target=='WIN101' else 1;align=1<<shift
-    old_len=4 if target=='WIN101' else 0
+    if shift is None: shift=4 if target=='WIN101' else 1
+    align=1<<shift
+    if old_len is None: old_len=4 if target=='WIN101' else 0
     new_len=2 + sum(8+12*sum(1 for typ,_,_ in payloads(target) if typ==t)
                       for t in {typ for typ,_,_ in payloads(target)})+2
     insert=(-(-(new_len-old_len)//align))*align
@@ -260,7 +261,9 @@ def main():
     source=ns.file.read_bytes()
     changed=embed(source,ns.target)
     check_icons(changed,ns.target)
-    if len(changed)-len(source)!=expected_overhead(ns.target,len(source)):
+    ne,shift,_=details(source)
+    old_len=u16(source,ne+0x26)-u16(source,ne+0x24)
+    if len(changed)-len(source)!=expected_overhead(ns.target,len(source),shift,old_len):
         raise AssertionError('incorrect NE icon overhead')
     ns.file.write_bytes(changed)
     if ns.asset_dir:

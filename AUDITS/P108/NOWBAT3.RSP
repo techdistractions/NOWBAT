@@ -1,0 +1,47 @@
+system windows
+option quiet
+option stack=8192
+option version=3.0
+name _LOCAL/P108BUILD/NOWBAT3.EXE
+file _LOCAL/P108BUILD/WAS300.OBJ,_LOCAL/P108BUILD/WASTAR.OBJ,_LOCAL/P108BUILD/WASFS.OBJ,_LOCAL/P108BUILD/WASSNAP300.OBJ,_LOCAL/P108BUILD/WASUI.OBJ
+import GetVersion KERNEL.3
+import Yield KERNEL.29
+import WaitEvent KERNEL.30
+import LoadModule KERNEL.45
+import GetModuleHandle KERNEL.47
+import GetModuleUsage KERNEL.48
+import GetProcAddress KERNEL.50
+import MakeProcInstance KERNEL.51
+import FreeProcInstance KERNEL.52
+import InitTask KERNEL.91
+import GetWinFlags KERNEL.132
+import MessageBox USER.1
+import InitApp USER.5
+import ExitWindows USER.7
+import SetTimer USER.10
+import KillTimer USER.12
+import GetCursorPos USER.17
+import ClientToScreen USER.28
+import GetClientRect USER.33
+import GetWindowText USER.36
+import CreateWindow USER.41
+import ShowWindow USER.42
+import IsWindow USER.47
+import DestroyWindow USER.53
+import EnumWindows USER.54
+import RegisterClass USER.57
+import SetActiveWindow USER.59
+import GetActiveWindow USER.60
+import GetDC USER.66
+import ReleaseDC USER.68
+import SetCursorPos USER.70
+import DefWindowProc USER.107
+import PeekMessage USER.109
+import WaitMessage USER.112
+import DispatchMessage USER.114
+import ChangeMenu USER.153
+import GetSystemMenu USER.156
+import LoadIcon USER.174
+import GetMouseEventProc USER.337
+import GetDeviceCaps GDI.80
+import GetPixel GDI.83

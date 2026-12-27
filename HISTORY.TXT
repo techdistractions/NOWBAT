@@ -1,3 +1,17 @@
+0.0.67 - P108/P111 accepted dual-target release
+  Shared input runtime, native bat icon, diagnostic handle protection.
+  See DOCS/RELEASE_0.0.67.md for acceptance exceptions.
+
+0.0.66 - P098 qualified real-mode release
+  DOS EXEC launcher, fixed NE segments, optimised monochrome SNAP,
+  bounded corrective mouse movement and graceful menu closure.
+  See DOCS/RELEASE_0.0.66.md for evidence and limitations.
+
+0.0.65 - SHELL/SHELLWAIT diagnostic candidate (native pending)
+  Trace loader entry, stack before/after, returned FLAGS and first wait poll.
+  Restore DGROUP after executable preflight; preserve DS in trace helpers.
+  No change to loader API or module lifetime policy.
+
 0.0.64 - Full desktop SNAP qualification
   Retain 0.0.63 capture implementation; test full-screen AUTO and SAFE
   at 1 and 4 bpp in separate native sessions at 3000 cycles.

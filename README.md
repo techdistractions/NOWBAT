@@ -1,10 +1,12 @@
-# NOWBAT 0.0.56
+# NOWBAT 0.0.67
 
 A lightweight Windows automation script runner for Windows 1.01, Windows 2.x and Windows 3.0 real mode on 8086/8088-compatible PCs. Run applications, synchronize with windows and files, automate mouse and keyboard input, capture BMP screenshots, and collect evidence in uncompressed TAR archives.
 
 ## Run
 
-Use `WIN101\NOWBAT.EXE` under Windows 1.01/2.x and `WIN300\NOWBAT.EXE` under Windows 3.0 real mode (`WIN /R`). Launch NOWBAT **inside Windows** with a `.WAS` script, e.g. `NOWBAT.EXE HELLO.WAS`. See [SCRIPT.TXT](SCRIPT.TXT) for the full language reference, [EXAMPLES](EXAMPLES) for sample scripts and [HISTORY.TXT](HISTORY.TXT) for version history.
+Use `NOWBAT3.EXE` for Windows 3.1 standard and enhanced modes. Both targets share the runtime source and native bat icon.
+
+Use the qualified `NOWBAT1.EXE` under Windows 1.01/2.x and Windows 3.0 real mode (`WIN /R`). Launch NOWBAT **inside Windows** with a `.WAS` script, e.g. `NOWBAT.EXE HELLO.WAS`. See [SCRIPT.TXT](SCRIPT.TXT) for the full language reference, [EXAMPLES](EXAMPLES) for sample scripts and [HISTORY.TXT](HISTORY.TXT) for version history.
 
 ## GUI automation
 
@@ -147,7 +149,7 @@ FAST returns `%RESULT%=2` for unsupported modes instead of silently falling back
 
 ## Build from source
 
-On a Windows build PC, install [JWASM](https://github.com/JWasm/JWasm), [NBJWLINK](https://github.com/techdistractions/NBJWLINK) and Python 3. Put the tools on PATH or in `TOOLS`, or configure `JWASM_EXE` and `NBJWLINK_EXE` in a private `MAKE.LOCAL.BAT`. Run `MAKE` to build both targets. The executables are in `DIST/WIN101` and `DIST/WIN300`. MAKE also creates `DIST/NOWBAT_SOURCE_0.0.56.ZIP` and `DIST/NOWBAT_BINARIES_0.0.56.ZIP` (versioned from `VERSION.TXT`). MAKE verifies the exact ZIP contents and prints their full paths and SHA-256 hashes. It does not require DOSBox-X or a Windows guest. The tools may also be located in a sibling `TOOLS` directory (including its `HOST` subdirectory).
+On a Windows build PC, install [JWASM](https://github.com/JWasm/JWasm), [NBJWLINK](https://github.com/techdistractions/NBJWLINK) and Python 3. Put the tools on PATH or in `TOOLS`, or configure `JWASM_EXE` and `NBJWLINK_EXE` in a private `MAKE.LOCAL.BAT`. Run `MAKE` to build both targets in `BUILD/`. See [release notes](DOCS/RELEASE_0.0.67.md) before replacing the qualified binary. It does not require DOSBox-X or a Windows guest. The tools may also be located in a sibling `TOOLS` directory (including its `HOST` subdirectory).
 
 ## Compatibility and limits
 

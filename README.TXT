@@ -1,9 +1,8 @@
-NOWBAT 0.0.56 - WINDOWS SCRIPT RUNNER
+NOWBAT 0.0.67 - WINDOWS SCRIPT RUNNER
 ==============================
 
 NOWBAT runs simple automation scripts under Windows 1.01, Windows 2.x, and
-Windows 3.0 real mode. Use WIN101\NOWBAT.EXE for Windows 1/2 and
-WIN300\NOWBAT.EXE for Windows 3. Start it from WITHIN Windows, giving
+Windows 3.0 real mode. Use NOWBAT1.EXE for Windows 1/2 and Windows 3 real mode. Start it from WITHIN Windows, giving
 it the name of a .WAS script:
 
     NOWBAT.EXE HELLO.WAS
@@ -48,8 +47,8 @@ BUILDING FROM SOURCE
 On a Windows build PC, install JWASM (assembler) and NBJWLINK (16-bit
 Windows executable linker), plus Python 3 for icons and ZIP creation.
 Run MAKE.BAT in the source directory. See README.md for tool setup.
-MAKE builds both targets and creates versioned source and binary ZIPs
-in DIST, e.g. NOWBAT_SOURCE_0.0.56.ZIP and NOWBAT_BINARIES_0.0.56.ZIP.
+MAKE builds both targets in BUILD/.
+See DOCS/RELEASE_0.0.67.md for release qualification.
 These build tools are NOT needed to run NOWBAT.
 
 GUI automation tested in DOSBox-X on Windows 1/2/3 real mode.

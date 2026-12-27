@@ -1,9 +1,9 @@
-; NOWBAT 0.0.64: compact Windows Automated Scripting runtime (8088 baseline).
+; NOWBAT 0.0.65: compact Windows Automated Scripting runtime (8088 baseline).
 ; Tiny 8086 Win16 interpreter; native evidence is required for runtime PASS.
 ; The executor is intentionally line-at-a-time. GOTO scans the script on disk.
 .8086
 .model small
-.stack 2048
+.stack 8192
 
 extrn InitTask:far
 extrn WaitEvent:far
@@ -14,6 +14,7 @@ PUBLIC wasInst,wasStop
 extrn UiOpen:near,UiClose:near,UiPump:near,UiHide:near
 extrn WasZeroStart:byte,WasZeroEnd:byte
 extrn uiFailStage:byte
+extrn uiPaintCount:word,uiIconPaintCount:word,uiIconNative:word,wasIconWnd:word
 extrn uiPumpAny:byte
 extrn uiDesktopActive:byte,UiActivity:near
 extrn Yield:far
@@ -110,8 +111,22 @@ wasLogPath     db 'WAS.LOG',0
 ; contains two WORDs: byte length=2 and SW_SHOWNORMAL=1.
 extrn wasExecPath:byte ; storage in final zero arena (WASUI.ASM)
 wasCmdTail     db 0,128 dup(0)
+; P085: separate WinExec command buffer and FAR entry pointer.
+IFDEF WAS_WIN300
+wasHostFlags dw 0
+wasLoadBlock dw 0,offset wasCmdTail,0,offset wasShow,0,0,0
+traceProtectedLoad db "P100_LOADMODULE_ENTER",0
+traceProtectedReturn db "P100_LOADMODULE_RETURN",0
+ENDIF
+wasWinExecLine db 260 dup(0)
+wasWinExecPtr dw 0,0
+wasKernelName db "KERNEL",0
+wasWinExecName db "WINEXEC",0
+traceWinExec db "P085_WINEXEC_ENTER",0
+traceWinExecMissing db "P085_WINEXEC_MISSING",0
 wasShow        dw 2,1
-wasExecBlock   dw 0,offset wasCmdTail,0,offset wasShow,0,0,0
+wasExecBlock   dw 0,offset wasCmdTail,0,offset wasShow,0,offset wasExecFCB,0
+wasExecFCB db 37 dup(0)
 ; LS03: use existing expression scratch during synchronous SHELLWAIT.
 lsPriorUsage dw 0
 wasShellUsage  dw 0        ; baseline usage for the launched Win16 instance
@@ -172,9 +187,9 @@ wasMousePoint  dw 2 dup(0FFFFh) ; USER POINT; sentinel on unavailable readback
 wasTemp        dw 0
 extrn wasRawTail:byte ; storage in final zero arena (WASUI.ASM)
 wasTraceH      dw 0FFFFh
-wasTracePath   db 'EARLY.LOG',0
+wasTracePath   db 'D:\EARLY.LOG',0
 traceTask      db 'WAS_INITTASK',0
-traceBuild     db 'NOWBAT_BUILD=W099',0 ; resident startup identity for audit
+traceBuild     db 'NOWBAT_BUILD=P110',0 ; resident startup identity for audit
 traceApp       db 'WAS_INITAPP',0
 traceVersion   db 'WAS_VERSION=',0
 traceWinFlags  db 'WAS_WINFLAGS=',0
@@ -189,6 +204,19 @@ traceSnapPixel  db 'SNAP_METHOD=GETPIXEL',0
 traceShutdown  db 'WAS_SHUTDOWN_REQUESTED',0
 traceFailure   db 'WAS_FAILURE',0
 traceAssertFail db 'WAS_ASSERT_FAILED',0
+traceLoadEnter db 'P087_DOS_EXEC_ENTER',0
+traceLoadSP db 'LOADMODULE_SP_BEFORE=',0
+traceLoadSPAfter db 'DOS_EXEC_SP_AFTER=',0
+traceLoadFlags db 'DOS_EXEC_FLAGS=',0
+traceWaitEnter db 'SHELLWAIT_POLL_ENTER',0
+traceWaitBase db 'SHELLWAIT_BASE=',0
+traceWaitFirst db 'SHELLWAIT_FIRST_USAGE=',0
+traceShellReturn db 'SHELL_DISPATCH_RETURN',0
+shellSavedSP dw 0
+shellReturnFlags dw 0
+shellReturnAX dw 0
+traceLoadStackBad db "DOS_EXEC_STACK_MISMATCH",0
+traceLoadRestored db "P087_DOS_EXEC_CONTEXT_RESTORED",0
 traceShellStart db 'SHELL_LAUNCHED',0
 traceShellAX    db 'SHELL_LOAD_AX=',0
 traceShellDone  db 'SHELLWAIT_COMPLETED',0
@@ -261,6 +289,9 @@ wasCmdDone:
  lea dx,wasTracePath
  call Dos3Call
  jc wasTraceUnavailable
+ ; Never send diagnostic bytes to DOS standard/device handles.
+ cmp ax,5
+ jb wasTraceUnavailable
  mov wasTraceH,ax
 wasTraceUnavailable:
  lea si,traceTask
@@ -295,6 +326,8 @@ IFDEF WAS_WIN300
  lea si,traceWinFlags
  call TraceText
  call GetWinFlags
+ call WasWindowData
+ mov wasHostFlags,ax
  call TraceHexLine
 ENDIF
  push ds
@@ -352,14 +385,10 @@ wasLoop:
  mov es,ax
  cld
  ; Only iconic mode pumps messages; normal headless scripts skip UI cost.
- IFNDEF WAS_WIN300
  call WasHeldNoYield
  jc wasLoopNoPump
- ENDIF
  call UiPump
- IFNDEF WAS_WIN300
 wasLoopNoPump:
- ENDIF
  ; USER message dispatch can change DS on early Win1.01: restore before
  ; reading our stop flag or any DOS file handle.
  mov ax,@data
@@ -672,12 +701,11 @@ commandDoEvents:
  call TrimSI
  cmp byte ptr [si],0
  jne wasCmdFailure
-IFNDEF WAS_WIN300
  ; A requested pump is deferred until release. Never enter USER tracking
  ; while this task still owes the mouse-up event.
  call WasHeldNoYield
  jc wasDoEventsDeferred
-ENDIF
+
  xor ax,ax
  mov al,uiPumpAny
  push ax
@@ -698,9 +726,8 @@ ENDIF
  cld
  cmp wasStop,0
  jne wasExit
-IFNDEF WAS_WIN300
 wasDoEventsDeferred:
-ENDIF
+
  mov wasResult,0
  mov wasErrorCode,0
  jmp wasLoop
@@ -1630,7 +1657,7 @@ WasDragToPoint endp
 ; CX = positive step cap. Return AX = next input, CX = adjusted cap.
 ; USER may accelerate mickeys. Reduce the cap on crossing the target, using
 ; half the actual previous input (not half the old cap). Keep axes independent.
-; A reversal at one mickey cannot be refined further: fail, never fake success.
+; At minimum step continue bounded correction; exact readback still required.
 WasDragClamp proc near
  or ax,ax
  jz wasDragClampDone
@@ -1664,8 +1691,9 @@ wasDragClampDone:
  clc
  ret
 wasDragClampImpossible:
- stc
- ret
+ ; One-mickey reversal: continue correcting instead of aborting both axes.
+ mov cx,1
+ jmp wasDragClampApply
 WasDragClamp endp
 
 ; AX mouse status. Driver ABI: AX flags, BX/CX relative motion, DX button
@@ -1811,13 +1839,14 @@ WasButtonUp proc near
 wasButtonUpBad:
  ret
 WasButtonUp endp
-IFNDEF WAS_WIN300
-; Carry means a Win1 gesture is incomplete. No other registers are changed.
-; Win1 USER's native modal menu loop can monopolise the scheduler until UP.
+; Carry means a guarded native gesture is incomplete. No other registers are changed.
+; USER's native modal menu loop can monopolise the scheduler until UP.
 ; Do not let the injector yield while it still owes that UP. Win2 is unchanged.
 WasHeldNoYield proc near
+IFNDEF WAS_WIN300
  cmp wasNativeMajor,1
  jne wasHeldMayYield
+ENDIF
  cmp wasMouseHeld,0
  je wasHeldMayYield
  stc
@@ -1826,18 +1855,30 @@ wasHeldMayYield:
  clc
  ret
 WasHeldNoYield endp
-ENDIF
+
 WasInputYield proc near
-IFNDEF WAS_WIN300
  call WasHeldNoYield
  jc wasInputDeferred
+IFDEF WAS_WIN300
+ push bx
+ xor bx,bx
+wasInputKeyScan:
+ cmp byte ptr wasKeysHeld[bx],0
+ jne wasInputKeyHeld
+ inc bx
+ cmp bx,128
+ jb wasInputKeyScan
+ pop bx
 ENDIF
  call Yield
  call WasWindowData
-IFNDEF WAS_WIN300
 wasInputDeferred:
-ENDIF
  ret
+IFDEF WAS_WIN300
+wasInputKeyHeld:
+ pop bx
+ ret
+ENDIF
 WasInputYield endp
 keyNameTable label byte
  db 49,2,'1',0
@@ -2462,6 +2503,8 @@ IFDEF WAS_WIN300
  ; while other Win3 real-mode applications continue handling input.
  ; hwnd=0 creates a task timer, including in headless scripts.
  mov wasTimerId,0
+ call WasHeldNoYield
+ jc wasWaitPoll
  cmp wasWaitCs,0
  je wasWaitPoll
  xor ax,ax
@@ -2484,13 +2527,12 @@ IFDEF WAS_WIN300
  mov uiPumpAny,1        ; pump WM_TIMER even when ShowIcon=NO
 ENDIF
 wasWaitPoll:
-IFNDEF WAS_WIN300
- ; Bounded DOS-clock delay only while a Win1 gesture is unfinished.
+ ; Bounded DOS-clock delay while a guarded gesture is unfinished.
  ; Other apps cannot process queued input until the release; this is not
  ; a cooperative wait. Normal WAIT remains unchanged outside the gesture.
  call WasHeldNoYield
  jc wasWaitClockOnly
-ENDIF
+
 IFDEF WAS_WIN300
  cmp wasTimerId,0
  je wasWaitYield
@@ -2511,9 +2553,8 @@ wasWaitPump:
  call WasWindowData
  cmp wasStop,0
  jne wasWaitStopped
-IFNDEF WAS_WIN300
 wasWaitClockOnly:
-ENDIF
+
  call WasClockCs
  sub ax,wasWaitStart
  jnc wasWaitDelta
@@ -2538,14 +2579,13 @@ ENDIF
 ; ERRORCODE is the real DOS failure on RESULT=2, zero otherwise.
 ; Reuse the idle SNAP path buffer (no extra 260-byte DGROUP buffer).
 commandWaitFor:
-IFNDEF WAS_WIN300
  call WasHeldNoYield
  jnc wasWaitForCanRun
  mov wasResult,2
  mov wasErrorCode,87
  jmp wasLoop
 wasWaitForCanRun:
-ENDIF
+
  mov wasWaitWindow,0
  call FetchArg
  lea si,wasInput
@@ -2813,14 +2853,13 @@ commandShellNoWait:
 commandShellWait:
  mov ax,1
 wasLaunchWindows:
-IFNDEF WAS_WIN300
  call WasHeldNoYield
  jnc wasLaunchCanRun
  mov wasResult,2
  mov wasErrorCode,87
  jmp wasLoop
 wasLaunchCanRun:
-ENDIF
+
  mov wasTemp,ax             ; transient wait flag; not a permanent buffer
  call FetchArg
  cmp byte ptr wasInput,0
@@ -2858,6 +2897,10 @@ wasShellFileFound:
  jnc wasShellFileClosed
  jmp wasShellLaunchFailed
 wasShellFileClosed:
+ mov ax,@data
+ mov ds,ax
+ mov es,ax
+ cld
  ; Preserve the *whole* child command tail, including whitespace/quotes.
  ; Expand interpreter variables before copying to the 127-byte Win16 tail.
  ; NOWBAT passes length-prefixed text followed by NUL (not DOS CR/FCBs).
@@ -2884,7 +2927,7 @@ wasWinTailCopy:
  inc cx
  jmp wasWinTailCopy
 wasWinTailEnd:
- mov byte ptr [di],0
+ mov byte ptr [di],13
  mov byte ptr wasCmdTail,cl
  ; LS02: module-name lifecycle. Capture prelaunch usage, not a
  ; potentially stale instance handle returned after a short-lived task.
@@ -2893,34 +2936,102 @@ wasWinTailEnd:
  call LsModuleName
  call LsModuleUsage
  mov lsPriorUsage,ax
+ lea si,traceWaitBase
+ call TraceText
+ call TraceHexLine
 lsLaunchReady:
- ; FAR PASCAL: push first argument (far module path), then second
- ; argument (far pointer to 14-byte Win16 parameter block).
+ ; P087: NowShell DOS EXEC block, shared on all real-mode hosts.
+ mov shellSavedSP,sp
  mov ax,ds
  mov word ptr wasExecBlock+4,ax
  mov word ptr wasExecBlock+8,ax
+ mov word ptr wasExecBlock+12,ax
+ push bp
+ push bx
+ push cx
+ push si
+ push di
+ push ds
+ push es
+ push ds
+ pop es
+IFDEF WAS_WIN300
+ ; Protected mode uses the Windows loader, not raw DOS EXEC.
+ test wasHostFlags,0030h
+ jz p099RealExec
+ lea si,traceProtectedLoad
+ call TraceLine
+ mov ax,ds
+ mov word ptr wasLoadBlock+4,ax
+ mov word ptr wasLoadBlock+8,ax
+ xor bx,bx
+ mov bl,wasCmdTail
+ mov byte ptr wasCmdTail[bx+1],0
  push ds
  mov ax,offset wasExecPath
  push ax
  push ds
- mov ax,offset wasExecBlock
+ mov ax,offset wasLoadBlock
  push ax
  call LoadModule
- ; Preserve the loader's returned instance handle before resetting the
- ; Win16 calling-context data segment and STOSB destination segment.
- ; A stale ES makes ReadLine write the *next* command into foreign memory,
- ; leaving DS:wasLine unchanged: the previous SHELL gets run repeatedly.
- push ax
- mov ax,@data
- mov ds,ax
- mov es,ax
+ cmp ax,32
+ jmp p085RestoreLoader
+p099RealExec:
+ENDIF
+ lea si,traceLoadEnter
+ call TraceLine
+ lea bx,wasExecBlock
+ lea dx,wasExecPath
+ mov ax,4B00h
+ int 21h
+p085RestoreLoader:
+ ; No memory references or DOS calls until the saved context is restored.
+ pushf
+ pop dx
+ pop es
+ pop ds
+ pop di
+ pop si
+ pop cx
+ pop bx
+ pop bp
  cld
- pop ax
+ mov shellReturnAX,ax
+ mov shellReturnFlags,dx
+ cmp sp,shellSavedSP
+ je w101StackOK
+ ; Do not continue interpreting with an unbalanced stack.
+ lea si,traceLoadStackBad
+ call TraceLine
+ mov ax,4C01h
+ int 21h
+w101StackOK:
+IFDEF WAS_WIN300
+ test wasHostFlags,0030h
+ jz p100RealRestored
+ lea si,traceProtectedReturn
+ call TraceLine
+ jmp p100TraceReturn
+p100RealRestored:
+ENDIF
+ lea si,traceLoadRestored
+ call TraceLine
+p100TraceReturn:
+ lea si,traceLoadSPAfter
+ call TraceText
+ mov ax,sp
+ call TraceHexLine
+ lea si,traceLoadFlags
+ call TraceText
+ mov ax,shellReturnFlags
+ call TraceHexLine
+ mov ax,shellReturnAX
  lea si,traceShellAX
  call TraceText
  call TraceHexLine
- cmp ax,32
- jb wasShellLaunchFailed
+ mov ax,shellReturnAX
+ test shellReturnFlags,1
+ jnz wasShellLaunchFailed
  ; The launch value is a Windows instance handle, not a return code.
  mov wasResult,0
  mov wasErrorCode,0
@@ -2929,21 +3040,32 @@ lsLaunchReady:
  call TraceLine
  cmp wasTemp,0
  jne wasWindowsWait
+ lea si,traceShellReturn
+ call TraceLine
  jmp wasLoop              ; SHELL returns immediately
 wasWindowsWait:
  ; Defer USER message retrieval while nested loaders are active.
  ; Cooperative Yield remains mandatory; normal script dispatch resumes
  ; after the module reference count returns to its prelaunch baseline.
+ lea si,traceWaitEnter
+ call TraceLine
+ call LsModuleUsage
+ lea si,traceWaitFirst
+ call TraceText
+ call TraceHexLine
+ jmp wasWinWaitCheck
 wasWinWaitPoll:
  call LsModuleUsage
+wasWinWaitCheck:
  cmp ax,lsPriorUsage
  jbe wasWinChildDone
  cmp wasStop,0
  jne wasWinWaitCancelled
+ push ds
+ push es
  call Yield
- mov ax,@data
- mov ds,ax
- mov es,ax
+ pop es
+ pop ds
  cld
  jmp wasWinWaitPoll
 wasWinChildDone:
@@ -3188,7 +3310,7 @@ commandSnap:
  mov word ptr wasRect+2,0FFFFh
  mov word ptr wasRect+4,0FFFFh
  mov word ptr wasRect+6,0FFFFh
- mov wasBpp,0
+ mov wasBpp,0FFFFh
  mov wasSnapMode,2       ; SNAP defaults to AUTO (CGA/unknown use COMPAT)
 wasSnapOption:
  mov si,wasNextSI
@@ -3206,6 +3328,17 @@ wasSnapOption:
  ; Numeric coordinates: X,Y,X1,Y1; optional legacy trailing BPP.
  cmp word ptr wasRect,0FFFFh
  jne wasSnapTrailingBpp
+ push si
+ mov si,wasNextSI
+ call TrimSI
+ cmp byte ptr [si],0
+ pop si
+ jne wasSnapRectangle
+ call ParseUInt
+ jc wasCmdFailure
+ mov wasBpp,ax
+ jmp wasSnapOption
+wasSnapRectangle:
  xor bx,bx
 wasSnapCoord:
  call ParseUInt
@@ -3218,7 +3351,7 @@ wasSnapCoord:
  lea si,wasInput
  jmp wasSnapCoord
 wasSnapTrailingBpp:
- cmp wasBpp,0
+ cmp wasBpp,0FFFFh
  jne wasCmdFailure
  call ParseUInt
  jc wasCmdFailure
@@ -3283,6 +3416,18 @@ wasDoSnap:
  jnc wasSnapReady
  mov wasSnapMode,0
 wasSnapReady:
+ ; Default to monochrome; explicit BPP=0 retains native depth.
+ cmp wasBpp,0FFFFh
+ jne wasSnapDepthReady
+ mov wasBpp,1
+wasSnapDepthReady:
+IFDEF WAS_WIN300
+ ; A000/B800 real-mode segments are not valid protected-mode selectors.
+ test wasHostFlags,0030h
+ jz p099SnapReal
+ mov wasSnapMode,0
+p099SnapReal:
+ENDIF
  lea si,wasSnapPath
  lea di,wasInput
  call CopyString260
@@ -3516,25 +3661,23 @@ LsModuleName endp
 
 LsModuleUsage proc near
  push ds
+ push es
+ push ds
  mov ax,offset wasRHS
  push ax
  call GetModuleHandle
- push ax
- mov ax,@data
- mov ds,ax
- mov es,ax
+ pop es
+ pop ds
  cld
- pop ax
  or ax,ax
  jz lsUsageDone
+ push ds
+ push es
  push ax
  call GetModuleUsage
- push ax
- mov ax,@data
- mov ds,ax
- mov es,ax
+ pop es
+ pop ds
  cld
- pop ax
 lsUsageDone:
  ret
 LsModuleUsage endp
@@ -3621,6 +3764,7 @@ Dos3Call endp
  ; Trace is interpreter-owned and independent of script LOG/LOGFILE.
  ; Preserve registers, including ES, across DOS and string operations.
 TraceText proc near
+ push ds
  push ax
  push bx
  push cx
@@ -3630,6 +3774,8 @@ TraceText proc near
  push es
  cmp wasTraceH,0FFFFh
  je traceTextDone
+ cmp wasTraceH,5
+ jb traceTextDone
  mov dx,si
  xor cx,cx
 traceTextCount:
@@ -3650,10 +3796,12 @@ traceTextDone:
  pop cx
  pop bx
  pop ax
+ pop ds
  ret
 TraceText endp
 
 TraceLine proc near
+ push ds
  call TraceText
  push ax
  push bx
@@ -3662,6 +3810,8 @@ TraceLine proc near
  push es
  cmp wasTraceH,0FFFFh
  je traceLineDone
+ cmp wasTraceH,5
+ jb traceLineDone
  mov bx,wasTraceH
  mov dx,offset wasCRLF
  mov cx,2
@@ -3673,6 +3823,7 @@ traceLineDone:
  pop cx
  pop bx
  pop ax
+ pop ds
  ret
 TraceLine endp
 
@@ -4082,6 +4233,91 @@ wasCheckBpp:
  mov ax,12               ; BITSPIXEL, multiply by PLANES=14
  jmp wasQueryScreen
 wasCheckMouseX:
+ lea si,wasWord
+ lea di,sysPAINTCOUNT
+ call EqualStrings
+ jnc uiAuditCheck0
+ mov ax,uiPaintCount
+ call FormatDecimal
+ jmp wasBuiltInReady
+uiAuditCheck0:
+ lea si,wasWord
+ lea di,sysICONPAINT
+ call EqualStrings
+ jnc uiAuditCheck1
+ mov ax,uiIconPaintCount
+ call FormatDecimal
+ jmp wasBuiltInReady
+uiAuditCheck1:
+ lea si,wasWord
+ lea di,sysICONNATIVE
+ call EqualStrings
+ jnc uiAuditCheck2
+ mov ax,uiIconNative
+ call FormatDecimal
+ jmp wasBuiltInReady
+uiAuditCheck2:
+ lea si,wasWord
+ lea di,sysICONHWND
+ call EqualStrings
+ jnc uiAuditCheck3
+ mov ax,wasIconWnd
+ call FormatDecimal
+ jmp wasBuiltInReady
+uiAuditCheck3:
+ lea si,wasWord
+ lea di,sysTARGETHWND
+ call EqualStrings
+ jnc uiAuditCheck4
+ mov ax,wasWindowHwnd
+ call FormatDecimal
+ jmp wasBuiltInReady
+uiAuditCheck4:
+ lea si,wasWord
+ lea di,sysFILEX
+ call EqualStrings
+ jnc uiAuditMenu0
+ call WasReadWindow
+ jc uiAuditMissing0
+ mov ax,wasWindowOrigin
+ add ax,16
+ jmp uiAuditFormat0
+uiAuditMissing0:
+ mov ax,0FFFFh
+uiAuditFormat0:
+ call FormatDecimal
+ jmp wasBuiltInReady
+uiAuditMenu0:
+ lea si,wasWord
+ lea di,sysEDITX
+ call EqualStrings
+ jnc uiAuditMenu1
+ call WasReadWindow
+ jc uiAuditMissing1
+ mov ax,wasWindowOrigin
+ add ax,48
+ jmp uiAuditFormat1
+uiAuditMissing1:
+ mov ax,0FFFFh
+uiAuditFormat1:
+ call FormatDecimal
+ jmp wasBuiltInReady
+uiAuditMenu1:
+ lea si,wasWord
+ lea di,sysMENUY
+ call EqualStrings
+ jnc uiAuditMenu2
+ call WasReadWindow
+ jc uiAuditMissing2
+ mov ax,wasWindowOrigin+2
+ add ax,-12
+ jmp uiAuditFormat2
+uiAuditMissing2:
+ mov ax,0FFFFh
+uiAuditFormat2:
+ call FormatDecimal
+ jmp wasBuiltInReady
+uiAuditMenu2:
  lea si,wasWord
  lea di,sysMOUSEHELD
  call EqualStrings
@@ -4822,6 +5058,14 @@ sysDATE      db 'DATE',0
 sysERRORCODE db 'ERRORCODE',0
 sysRESULT    db 'RESULT',0
 sysWINVER    db 'WINVER',0
+sysPAINTCOUNT db 'PAINTCOUNT',0
+sysICONPAINT db 'ICONPAINT',0
+sysICONNATIVE db 'ICONNATIVE',0
+sysICONHWND db 'ICONHWND',0
+sysTARGETHWND db 'TARGETHWND',0
+sysFILEX db 'FILEX',0
+sysEDITX db 'EDITX',0
+sysMENUY db 'MENUY',0
 sysMOUSEX    db 'MOUSEX',0
 sysMOUSEHELD db 'MOUSEHELD',0
 sysMOUSEY    db 'MOUSEY',0
